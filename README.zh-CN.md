@@ -27,8 +27,6 @@ pi install npm:pi-compaction-recall
 
 ### OMP
 
-已在 OMP **18.22.2** 中加载打包后的扩展测试。
-
 ```sh
 omp plugin install pi-compaction-recall
 ```

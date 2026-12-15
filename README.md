@@ -27,8 +27,6 @@ pi install npm:pi-compaction-recall
 
 ### OMP
 
-Tested by loading the packed extension in OMP **18.22.2**.
-
 ```sh
 omp plugin install pi-compaction-recall
 ```
