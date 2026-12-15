@@ -1,0 +1,74 @@
+name: CI and npm release
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+      - run: npm ci --ignore-scripts
+      - name: Typecheck and run offline Node and Python tests
+        env:
+          PI_OFFLINE: '1'
+          PI_CODING_AGENT_DIR: ${{ runner.temp }}/test-agent
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          npm run check
+          python3 -m unittest discover -s test -p 'test_*.py'
+      - name: Pack and load the packaged entry points
+        run: |
+          npm pack --ignore-scripts
+          mv ./*.tgz release.tgz
+          tar -xzf release.tgz
+          node --input-type=module -e 'import "./package/src/index.ts"; import "./package/src/search.mjs"; import "./package/src/tools/unicode.ts";'
+      - name: Match release tag to package, lockfile and tarball
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        run: |
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const { version } = require('./package.json');
+          const lock = require('./package-lock.json');
+          assert.equal(process.env.GITHUB_REF_NAME, `v${version}`);
+          assert.equal(lock.version, version);
+          assert.equal(lock.packages[''].version, version);
+          assert.equal(require('./package/package.json').version, version);
+          NODE
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: npm-package
+          path: release.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: ci
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-package
+      - name: Publish with npm trusted publishing
+        run: |
+          dpkg --compare-versions "$(npm --version)" ge 11.5.1
+          npm publish ./release.tgz --provenance --access public
