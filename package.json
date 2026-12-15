@@ -1,6 +1,6 @@
 {
   "name": "pi-compaction-recall",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Lexical recall for Pi's compacted history, with automatic locators and bounded grep/expand tools",
   "license": "MIT",
   "author": "shttty",
@@ -15,7 +15,6 @@
   "files": [
     "src/",
     "README.md",
-    "README.zh-CN.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "THIRD_PARTY_NOTICES.zh-CN.md"
