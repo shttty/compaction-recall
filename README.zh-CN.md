@@ -17,7 +17,7 @@
 
 ### Pi
 
-需要 [Pi](https://github.com/earendil-works/pi) 和 **Node.js >=24.18.0**，已在 **Pi SDK 1.4.0** 上测试。
+需要 [Pi](https://github.com/earendil-works/pi) 和 **Node.js >=24.18.0**。
 
 从 npm 安装：
 

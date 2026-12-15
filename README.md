@@ -17,7 +17,7 @@ Supports Pi and OMP (oh-my-pi).
 
 ### Pi
 
-Requires [Pi](https://github.com/earendil-works/pi) and **Node.js >=24.18.0**. Tested with Pi SDK **1.4.0**.
+Requires [Pi](https://github.com/earendil-works/pi) and **Node.js >=24.18.0**.
 
 Install from npm:
 
