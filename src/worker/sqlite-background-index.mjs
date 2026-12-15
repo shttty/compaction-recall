@@ -4,17 +4,14 @@ import { setImmediate as yieldImmediate } from 'node:timers/promises';
 import { measured } from '../observability/timing.mjs';
 import { createQueryCheck, queryNow } from '../sqlite/sqlite-deadline.mjs';
 import { parseQuery } from '../query/concept-query.mjs';
-import { buildIndex, cancelled, prepareIndex, SUMMARY_INDEX } from './sqlite-background-build.mjs';
+import { buildIndex, cancelled, prepareIndex } from './sqlite-background-build.mjs';
 // jiti transforms import.meta.url; its CommonJS filename remains the original source.
 const sourceURL = typeof __filename === 'string' ? pathToFileURL(__filename) : import.meta.url;
 export class SQLiteBackgroundIndex {
- /** @param {{timer?: import('../observability/timing.mjs').StageTiming, autoGate?: number, recallTimeoutMs?: number, snippetBudget?: number, jieba?: boolean, databasePath?: string,
-  * summaries?: import('../summary-history.ts').SummaryHistory,
-  * workerFactory?: (options: {engineOptions: {autoGate: number, snippetBudget: number, jieba: boolean, databasePath?: string}}) => Worker, yieldFn?: () => Promise<unknown>}} options */
- constructor({ timer, autoGate = 280, recallTimeoutMs = 5000, snippetBudget = 240, jieba = true, databasePath, summaries,
+ /** @param {{timer?: import('../observability/timing.mjs').StageTiming, autoGate?: number, recallTimeoutMs?: number, snippetBudget?: number, jieba?: boolean, workerFactory?: (options: {engineOptions: {autoGate: number, snippetBudget: number, jieba: boolean}}) => Worker, yieldFn?: () => Promise<unknown>}} options */
+ constructor({ timer, autoGate = 280, recallTimeoutMs = 5000, snippetBudget = 240, jieba = true,
   workerFactory = options => new Worker(new URL('./index-worker.mjs', sourceURL), { workerData: options, execArgv: [] }), yieldFn = yieldImmediate } = {}) {
-  Object.assign(this, { timer, engineOptions: { autoGate, snippetBudget, jieba, ...(databasePath ? { databasePath } : {}) }, recallTimeoutMs, workerFactory, yieldFn });
-  this.summaries = summaries;
+  Object.assign(this, { timer, engineOptions: { autoGate, snippetBudget, jieba }, recallTimeoutMs, workerFactory, yieldFn });
   this.generation = 0;
   this.nextRequest = 0;
   this.pending = new Map();
@@ -29,8 +26,6 @@ export class SQLiteBackgroundIndex {
   this.failure = null;
  }
  branch = null;
- /** @type {import('./sqlite-background-build.mjs').SummaryUnavailable | null} */
- summaryFailure = null;
  fullEntries = [];
  compacted = [];
  serveWhilePreparing = false;
@@ -60,7 +55,6 @@ export class SQLiteBackgroundIndex {
   const stopped = this.stopWorker();
   this.disposed = false;
   this.branch = null;
-  this.summaryFailure = null;
   this.fullEntries = [];
   this.compacted = [];
   this.entries = [];
@@ -80,7 +74,6 @@ export class SQLiteBackgroundIndex {
   this.generation++;
   await this.stopWorker();
   this.branch = null;
-  this.summaryFailure = null;
   this.fullEntries = [];
   this.compacted = [];
   this.entries = [];
@@ -130,8 +123,8 @@ export class SQLiteBackgroundIndex {
  prepare(branch, { preindexLive = false } = {}) {
   return prepareIndex(this, branch, preindexLive);
  }
- build(next, from, append, generation, summaryBranch) {
-  return buildIndex(this, next, from, append, generation, summaryBranch);
+ build(next, from, append, generation) {
+  return buildIndex(this, next, from, append, generation);
  }
  /** @param {Worker} worker @param {number} generation @param {number} entries
   * @param {'post_build' | 'settled'} phase */
@@ -152,9 +145,8 @@ export class SQLiteBackgroundIndex {
   } catch { /* Optional diagnostics cannot invalidate a completed index. */ }
  }
  /** @param {unknown} query @param {import('@earendil-works/pi-coding-agent').SessionEntry[]} branch
-  * @param {{mode?: 'auto' | 'manual', options?: {summaries?: boolean, limit?: number, offset?: number, page?: boolean, recentUserTexts?: string[]}, timeoutMs?: number}} settings */
+  * @param {{mode?: 'auto' | 'manual', options?: {limit?: number, offset?: number, page?: boolean, recentUserTexts?: string[]}, timeoutMs?: number}} settings */
  async queryRanked(query, branch, { mode = 'auto', options = {}, timeoutMs = this.recallTimeoutMs } = {}) {
-  if (options.summaries && !this.summaries) throw new Error('Summary history is not configured');
   let check;
   if (mode === 'manual') {
    const queryDeadlineAt = queryNow() + timeoutMs;
@@ -171,11 +163,9 @@ export class SQLiteBackgroundIndex {
    if (this.timer) await this.timer.runAsync('critical_path_index_wait', wait); else await wait();
    if (generation !== this.generation || this.disposed) throw cancelled();
    if (this.failed) throw this.failure ?? new Error('Index worker unavailable');
-   if (mode === 'manual' && options.summaries && this.summaryFailure) throw this.summaryFailure;
    let result;
    try {
-    const indexKey = options.summaries ? SUMMARY_INDEX : undefined;
-    result = await this.rpc('query', { indexKey, query, mode, options }, generation);
+    result = await this.rpc('query', { query, mode, options }, generation);
    }
    catch (error) {
     if (generation !== this.generation || this.disposed) throw cancelled();
@@ -195,7 +185,7 @@ export class SQLiteBackgroundIndex {
   }
  }
  /** @param {unknown} query @param {import('@earendil-works/pi-coding-agent').SessionEntry[]} branch
-  * @param {{summaries?: boolean, limit?: number, offset?: number}} options
+  * @param {{limit?: number, offset?: number}} options
   * @returns {Promise<{total: number, page: ReturnType<typeof import('../sqlite/sqlite-page.mjs').sqliteRecallPage>, ids: string[]}>} */
  async queryPage(query, branch, options = {}) {
   return /** @type {any} */ (await this.queryRanked(query, branch, { mode: 'manual', options: { ...options, page: true } }));

@@ -6,7 +6,7 @@ An extension that helps AI agents recover details from compacted conversations.
 
 Summaries can lose names, numbers and exact wording. compaction-recall lets the model search the original messages on the current branch and expand the relevant evidence, without replacing the agent's own compaction.
 
-- **Local retrieval.** A worker uses in-memory SQLite by default. Set `databasePath` in `compaction-recall.json` to reuse the lexical index on disk. No embedding service or model calls.
+- **Local, in-memory retrieval.** SQLite FTS5 runs in a Node worker, with no persistent index, embedding service or extra model calls.
 - **Prompt-cache friendly hints.** Each user message is looked up once; the hint is recorded in the session and resent with identical bytes on later requests, tool loops and resumes.
 - **Multilingual lexical support.** English stemming, Chinese and Japanese character-bigram indexing, whole-word indexing for other scripts, exact dotted runs such as IPs and versions, and NFKC folding of fullwidth/halfwidth forms, with jieba word boundaries for automatic hints.
 - **Two modes.** `full` provides automatic history hints and three tools; `lite` keeps only grep and expansion, without an index or worker.
@@ -41,10 +41,6 @@ The file lives in the host's agent extensions directory: `<agent dir>/extensions
 
 In `full` mode, each user message gets short history hints at most once. They are appended to that message in the request sent to the model and recorded in the session, so later requests resend the same bytes; the stored message itself is unchanged. Messages from other sessions or extensions (input source `extension`) get no hints. The model decides when to search or expand further.
 
-When embedded with a summary graph, `history_expand` also opens `roots` or a `dag:` ID. In full mode, hints and `history_recall` rank messages and summaries separately. The first page defaults to `scope: "both"`. To continue, use `scope: "messages"` or `"summaries"` with that page’s `nextOffset`. Verify claims against the original messages.
-
-If the summary graph cannot be rebuilt, hints still use messages. `history_recall` reports unavailable summaries separately from message matches.
-
 | Tool | Purpose |
 |---|---|
 | `history_recall` | Search compacted history with concept groups, alternative wording and exclusions. |
@@ -73,7 +69,7 @@ Retrieval, preindex and trace settings apply to `full` mode. Details: [Configura
 ## Scope and privacy
 
 - Searches only compacted history on the **current branch**, not other sessions or abandoned branches.
-- Standalone indexing covers user/assistant text and assistant tool-call names and arguments. Only a host-provided graph adds summary nodes. Thinking, images and tool-result bodies are not indexed; readable tool results can still be expanded by ID.
+- Indexes user/assistant text and assistant tool-call names and arguments. Thinking, images, tool-result bodies and compaction summaries are not indexed; readable tool results can still be expanded by ID.
 - Honors branch-local context edits: omitted entries stay unavailable, and replacement text hides the original.
 - Hints and tool results enter the model's context and may be sent to its provider. `lite` disables automatic hints, not the transmission of explicitly retrieved history.
 - Hint records (`compaction-recall:hint:v1` custom entries) are written to the session file and contain the hint text, which quotes earlier messages. The host leaves them out of its own context and compaction summaries; only records after the latest compaction are replayed.

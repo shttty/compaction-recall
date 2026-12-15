@@ -1,18 +1,13 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { SummaryHistory } from "../summary-history.ts";
 import { SQLiteBackgroundIndex } from "../worker/sqlite-background-index.mjs";
 import { PreindexCadence } from "../worker/preindex-cadence.mjs";
 import type { loadRecallConfig } from "./recall-config.mjs";
 import { recallTiming, flushTiming } from "../observability/timing.mjs";
 import { branch } from "./operations.ts";
 
-export function registerIndexLifecycle(
-  pi: ExtensionAPI, config: ReturnType<typeof loadRecallConfig>, summaries?: SummaryHistory,
-): SQLiteBackgroundIndex {
+export function registerIndexLifecycle(pi: ExtensionAPI, config: ReturnType<typeof loadRecallConfig>): SQLiteBackgroundIndex {
   const { userCycles, toolRounds, autoGate, recallTimeoutMs, snippetBudget, jieba } = config;
-  const index = new SQLiteBackgroundIndex({
-    timer: recallTiming, autoGate, recallTimeoutMs, snippetBudget, jieba, databasePath: config.databasePath, summaries,
-  });
+  const index = new SQLiteBackgroundIndex({ timer: recallTiming, autoGate, recallTimeoutMs, snippetBudget, jieba });
   const cadence = new PreindexCadence(userCycles, toolRounds);
   let scheduled: NodeJS.Immediate | undefined;
   const cancelScheduled = () => {

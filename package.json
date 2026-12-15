@@ -4,11 +4,6 @@
   "description": "Lexical recall for Pi's compacted history, with automatic locators and bounded grep/expand tools",
   "license": "MIT",
   "author": "shttty",
-  "exports": {
-    ".": "./src/index.ts",
-    "./search": "./src/search.mjs",
-    "./unicode": "./src/tools/unicode.ts"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/shttty/compaction-recall.git"
