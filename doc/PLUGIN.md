@@ -2,7 +2,7 @@
 
 [English](PLUGIN.md) | [简体中文](PLUGIN.zh-CN.md)
 
-compaction-recall currently supports Pi. It does not replace the host's compaction mechanism, persist an index, or make additional model calls. For installation and a quick introduction, see the [README](../README.md).
+compaction-recall currently supports Pi. It does not replace the host's compaction mechanism or make additional model calls. For installation and a quick introduction, see the [README](../README.md).
 
 The public entry point is `src/index.ts`; `src/recall-extension.ts` is an alternative compatibility entry point. Load only one. Both only export or assemble components. `tools/` defines the descriptions, schemas, and execution of recall/grep/expand. `extension/` handles one-time configuration loading, index lifecycle and prewarming, automatic context, and shared branch and timing operations.
 
@@ -14,7 +14,7 @@ The public entry point is `src/index.ts`; `src/recall-extension.ts` is an altern
 |---|---|---|
 | Tools | `history_recall`, `history_grep`, `history_expand` | `history_grep`, `history_expand` |
 | Automatic hints | Provides short excerpts of relevant history and entry IDs before a response, wrapped in `<compacted-history-hints>` so the model can tell them from user text | Adds no automatic hints |
-| Retrieval index | In-memory SQLite FTS5 database in a Node worker | Creates no index or worker |
+| Retrieval index | Worker SQLite FTS5, in memory by default or in the selected database | No index or worker |
 | Prewarming | Maintains the index on session switches, compaction, and the configured interaction cadence | No prewarming |
 | Optional timing | Indexing, queries, and tool calls | grep / expand tool calls |
 
@@ -50,6 +50,7 @@ Configuration is read once when the extension loads; reload after making changes
 | `recallTimeoutMs` | `5000` | Cooperative timeout threshold for explicit recall, in milliseconds. A positive safe integer. | `COMPACTION_RECALL_QUERY_TIMEOUT_MS` |
 | `preindex.userCycles` | `10` | Number of completed user interaction cycles before prewarming; range `1` to `100`. | `COMPACTION_RECALL_PREINDEX_TURNS` |
 | `preindex.toolRounds` | `10` | Number of completed tool-call batches before prewarming; range `1` to `100`. Parallel calls in the same batch count only once. | `COMPACTION_RECALL_PREINDEX_TOOL_ROUNDS` |
+| `databasePath` | omitted | Absolute SQLite path for standalone full mode. Example: `/data/recall.db`. A combined host may supply its own path instead. | File only |
 | `trace` | `false` | Records content-bearing retrieval diagnostics; a timing file must also be specified. Accepts only a boolean. | None; file configuration only |
 
 Weighted length counts each Chinese character as 2 and each other Unicode code point as 1. Reaching either prewarming threshold triggers prewarming. Retrieval, prewarming, and trace configuration apply only to `full`; timing logs are available in both modes.
@@ -63,7 +64,7 @@ Weighted length counts each Chinese character as 2 and each other Unicode code p
 
 ## Automatic history hints
 
-`full` searches the current branch's compacted history using the most recent actual user message, borrowing a recent topic only when needed. It provides up to 5 location hints within a total display budget of 1,500 Unicode code points. No hints are added without current text, compacted history, or a match on a usable word.
+`full` searches the current branch's compacted history using the latest user message, borrowing a recent topic only when needed. Message hints get up to 5 rows and 1,500 Unicode code points. If the host supplies a graph, summary hints get up to 3 additional rows and 1,000 code points. A match in either channel is enough. Both sections share one replayable hint.
 
 - **Current-message byte minimum:** after trimming leading and trailing whitespace, a current message of at most 10 UTF-8 bytes skips automatic recall entirely, including topic borrowing (`继续`, `好的`, `ok`). Longer messages such as `那插件呢` (12 bytes) proceed normally, subject to the existing `autoGate` and usable-word rules.
 - **Word boundaries:** the worker segments each Han run with the already-loaded jieba (`cut`, not overlapping search segments). With `jieba=false` or a load failure, it uses `Intl.Segmenter('zh')`. Adjacent single-character segments are merged; each word's ordered character bigrams become one FTS5 phrase. Cross-word fragments such as `移实` in `迁移实验` cannot match on their own. English, numbers, dotted runs and other scripts retain their existing lexical rules. The two segmenters can produce different boundaries and therefore different automatic candidates.
@@ -112,9 +113,11 @@ Keep the query, target ID, and relevant parameters unchanged when paging. After 
 ## Scope, indexing, and timeouts
 
 - Reads only history before the most recent compaction boundary on the current branch; does not cross into other sessions, parent sessions, or abandoned branches.
-- recall and grep search user/assistant body text and assistant tool-call names and arguments, but not tool-result bodies, thinking content, images, or compaction summaries; readable tool results can still be expanded by ID.
-- All tools and automatic hints respect context edits within the branch: omitted entries are invisible, replacements hide the original text, and edits cannot be bypassed to recover old content.
-- The SQLite index resides only in memory. Session switches and compaction trigger maintenance; the index can be reused when compacted content is unchanged and is rebuilt when that content changes. Shutdown waits for the worker to close; no cross-session index is retained.
+- Standalone recall and grep search user/assistant text and assistant tool names and arguments. Tool results are readable by ID but never indexed. Thinking, images and injected hints are excluded.
+- Raw messages honor branch edits and omissions. The optional third argument of `registerCompactionRecall(pi, databasePath, summaries)` supplies the current branch’s committed summary graph. Full mode searches its nodes separately in automatic hints and `history_recall`, sharing postings but not message quotas. `history_expand` accepts `roots` and `dag:` handles in addition to message IDs. Summaries describe the past at commit time; later edits do not regenerate them. Check facts against the visible sources.
+- If the host cannot project the summary graph, automatic hints still use messages and the plugin logs the failure. `history_recall` reports the unavailable summary channel when requested, preserving message hits in `both` mode. It never serves nodes from an earlier graph. Worker and database errors still propagate.
+- `databasePath` retains lexical postings, not original arguments. Search terms can contain sensitive values. The current branch supplies visibility and text; edited, hidden and off-branch messages must not leak through persisted postings. The embedding entry `registerCompactionRecall(pi, databasePath)` overrides the standalone location. Do not register both extensions.
+- In persistent mode, BM25 uses global statistics over distinct NFKC-normalized texts, with recent messages first on ties. Only eligible branch entries participate in the results and automatic word selection. Removed or superseded postings can influence scores until the file is rebuilt. Hosts can share this index via `pi-compaction-recall/search`.
 - Worker or transport failures return errors. The plugin does not silently switch to another retrieval algorithm.
 
 `recallTimeoutMs` covers preparation, queueing, retrieval, and rendering for explicit requests. It is a cooperative timeout: SQLite's synchronous MATCH cannot be preempted, so the plugin discards expired results at checkpoints. The response may arrive later than the configured time. A timeout does not terminate a healthy worker or cancel other requests. If a request times out, narrow the query or use grep instead.

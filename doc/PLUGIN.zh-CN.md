@@ -2,7 +2,7 @@
 
 [English](PLUGIN.md) | [简体中文](PLUGIN.zh-CN.md)
 
-compaction-recall 目前支持 Pi，不替换宿主的压缩机制，不持久化索引，也不额外调用模型。安装与快速介绍见 [README](../README.zh-CN.md)。
+compaction-recall 目前支持 Pi，不替换宿主的压缩机制，也不额外调用模型。安装与快速介绍见 [README](../README.zh-CN.md)。
 
 公开入口为 `src/index.ts`，`src/recall-extension.ts` 是替代兼容入口。每次只加载一个。两者只负责导出或装配组件。`tools/` 定义 recall/grep/expand 的描述、schema 和执行逻辑。`extension/` 处理单次配置读取、索引生命周期与预热、自动上下文，以及共享的分支和计时操作。
 
@@ -14,7 +14,7 @@ compaction-recall 目前支持 Pi，不替换宿主的压缩机制，不持久�
 |---|---|---|
 | 工具 | `history_recall`、`history_grep`、`history_expand` | `history_grep`、`history_expand` |
 | 自动提示 | 回答前提供相关历史的短片段和条目 ID，用 `<compacted-history-hints>` 包裹，便于模型与用户原话区分 | 不添加自动提示 |
-| 检索索引 | Node worker 中的 SQLite FTS5 内存库 | 不创建索引或 worker |
+| 检索索引 | Worker 内 SQLite FTS5，默认内存，可选指定本地库 | 不创建索引或 worker |
 | 预热 | 在会话切换、压缩和配置的交互节奏下维护索引 | 无预热 |
 | 可选计时 | 索引、查询和工具调用 | grep / expand 工具调用 |
 
@@ -50,6 +50,7 @@ compaction-recall 目前支持 Pi，不替换宿主的压缩机制，不持久�
 | `recallTimeoutMs` | `5000` | 主动 recall 的协作式超时门槛，单位毫秒；正安全整数。 | `COMPACTION_RECALL_QUERY_TIMEOUT_MS` |
 | `preindex.userCycles` | `10` | 完成多少轮用户交互后预热，范围 `1` 至 `100`。 | `COMPACTION_RECALL_PREINDEX_TURNS` |
 | `preindex.toolRounds` | `10` | 完成多少批工具调用后预热，范围 `1` 至 `100`；同批并行调用只计一次。 | `COMPACTION_RECALL_PREINDEX_TOOL_ROUNDS` |
+| `databasePath` | 省略 | 独立 full 模式可指定 SQLite 文件绝对路径，如 `/data/recall.db`。组合入口传入的路径优先。 | 仅文件配置 |
 | `trace` | `false` | 记录带内容的检索诊断，须同时指定计时文件；仅接受布尔值。 | 无，仅文件配置 |
 
 加权长度按汉字计 2、其余 Unicode 码点计 1。两个预热门槛满足任一即触发。检索、预热和 trace 配置只对 `full` 生效；两种模式都可使用计时日志。
@@ -63,7 +64,7 @@ compaction-recall 目前支持 Pi，不替换宿主的压缩机制，不持久�
 
 ## 自动历史提示
 
-`full` 根据最近一条真实用户消息搜索当前分支的已压缩历史，仅在需要时借用近几轮话题。提供最多 5 条定位提示，总显示预算为 1,500 Unicode 码点。当前没有文字、没有已压缩历史，或没有可用词命中时，不添加提示。
+`full` 根据最新用户消息搜索当前分支的已压缩历史，仅在需要时借用近几轮话题。原文提示最多 5 条、1,500 码点；宿主提供摘要图时，摘要另有最多 3 条、1,000 码点。任一路命中即可提示，两路共用一条重放记录。
 
 - **当前句字节下限：** 先去掉首尾空白，再按 UTF-8 字节计长；当前句 ≤10 字节时直接跳过自动召回，也不借前几轮（如“继续”“好的”“ok”）。“那插件呢”为 12 字节，照常进入原有 autoGate 与可用词判断。
 - **词边界：** worker 用已加载的 jieba 对每段汉字切词（`cut`，不是可重叠的搜索切词）。`jieba=false` 或加载失败时用 `Intl.Segmenter('zh')`。相邻单字片段先合并，每个词内部的相邻双字按顺序组成一个 FTS5 短语；`迁移实验` 中的 `移实` 这类跨词碎片不能单独命中。英文、数字、点号串及其他文字沿用已有词面规则。两种分词器的边界可能不同，自动候选也可能不同。
@@ -112,9 +113,10 @@ grep 没有正则执行超时，避免可能产生灾难性回溯的复杂表达
 ## 范围、索引与超时
 
 - 只读取当前分支最近一次压缩边界之前的历史，不跨会话、父会话或被放弃的分支。
-- recall 和 grep 搜索用户/助手正文及助手工具调用名和参数，不搜索工具结果正文、思考内容、图片或压缩摘要；可读工具结果仍可按 ID 展开。
-- 所有工具和自动提示遵循分支内的上下文编辑：省略的条目不可见，替换内容遮住原文，不能绕过编辑恢复旧内容。
-- SQLite 索引只驻留内存。会话切换和压缩会触发维护；已压缩内容未变化时可复用索引，内容变化时重建。退出时等待 worker 关闭，不保留跨会话索引。
+- 独立模式的 recall 和 grep 搜索用户/助手正文及助手工具名和参数。工具结果仅可按 ID 展开，不建索引。思考、图片和自动提示不索引。
+- 原文读取遵循当前分支的编辑和隐藏。`registerCompactionRecall(pi, databasePath, summaries)` 的可选第三参提供本分支已提交的摘要图。full 模式的自动提示和 `history_recall` 单独检索各层节点，共用词项、不挤占原文名额。`history_expand` 还接受 `roots` 和 `dag:` 定位。摘要是提交时的记录，之后编辑原文不会重写摘要，请回到可见来源核实。
+- `databasePath` 只持久化检索词及索引所需元数据，不保存参数正文。词项本身可能含敏感值。可见消息和回显文本仍取当前分支，编辑、隐藏和切树后重新确定。组合宿主使用 `registerCompactionRecall(pi, databasePath)` 时，不应再单独注册 Recall。
+- 持久模式的 BM25 按全库不同内容版本统计（NFKC 归一），同分优先新消息。命中和自动选词仍限当前分支已压缩的可见内容。失效或被替换的词项保留到重建索引，仍可影响分数。宿主可通过 `pi-compaction-recall/search` 复用同一张全文索引。
 - worker 或传输失败会报错，插件不会静默换成另一套检索算法。
 
 `recallTimeoutMs` 覆盖主动请求的准备、排队、检索和渲染。超时采用协作方式：SQLite 的同步 MATCH 不能被抢占，插件会在检查点丢弃过期结果。因此实际返回可能晚于设定时间。超时不会终止健康 worker 或取消其他请求；遇到超时可缩小查询范围或改用 grep。
