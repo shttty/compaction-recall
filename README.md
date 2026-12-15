@@ -7,7 +7,7 @@ An extension that helps AI agents recover details from compacted conversations.
 Summaries can lose names, numbers and exact wording. compaction-recall lets the model search the original messages on the current branch and expand the relevant evidence, without replacing the agent's own compaction.
 
 - **Local, in-memory retrieval.** SQLite FTS5 runs in a Node worker, with no persistent index, embedding service or extra model calls.
-- **Prompt-cache friendly hints.** Each user message is looked up once; the hint is recorded in the session and resent with identical bytes on later requests, tool loops and resumes.
+- **Prompt-cache friendly hints.** In `full` mode, each user message is looked up at most once. Saved hints are replayed byte-for-byte on later requests, tool loops and resumes.
 - **Multilingual lexical support.** English stemming, Chinese and Japanese character-bigram indexing, whole-word indexing for other scripts, exact dotted runs such as IPs and versions, and NFKC folding of fullwidth/halfwidth forms, with jieba word boundaries for automatic hints.
 - **Two modes.** `full` provides automatic history hints and three tools; `lite` keeps only grep and expansion, without an index or worker.
 
@@ -17,7 +17,7 @@ Supports Pi and OMP (oh-my-pi).
 
 ### Pi
 
-Requires [Pi](https://github.com/badlogic/pi-mono) and **Node.js >=24.18.0**. Tested with Pi SDK **1.4.0**.
+Requires [Pi](https://github.com/earendil-works/pi) and **Node.js >=24.18.0**. Tested with Pi SDK **1.4.0**.
 
 Install from npm:
 
@@ -84,7 +84,7 @@ Answering model: `gpt-6-luna` (high). Scores are correct answers / questions, sp
 
 ### Historical best
 
-| Mode | DEV8 | HARD8 | Combined peaks |
+| Mode | DEV8 | HARD8 | Total (best per set) |
 |---|---:|---:|---:|
 | Pi native | 2/8 | 0/8 | 2/16 |
 | lite | 2/8 | 0/8 | 2/16 |
