@@ -7,7 +7,7 @@ import { branch, observe } from "./operations.ts";
 
 const RECENT_USER_MESSAGES = 2;
 
-export function registerAutomaticContext(pi: ExtensionAPI, index: SQLiteBackgroundIndex) {
+export function registerAutomaticContext(pi: ExtensionAPI, index: SQLiteBackgroundIndex, summaries = false) {
   // Text sent by other sessions or extensions (input source "extension") is recorded without a hint.
   const extensionInputs = new Set<string>();
   pi.on("input", event => { if (event.source === "extension") extensionInputs.add(event.text); });
@@ -25,8 +25,12 @@ export function registerAutomaticContext(pi: ExtensionAPI, index: SQLiteBackgrou
         for (let at = user - 1; at >= 0 && recentUserTexts.length < RECENT_USER_MESSAGES; at--) {
           if (event.messages[at].role === "user") recentUserTexts.push(locatorText(event.messages[at]));
         }
-        const found = await index.queryRanked(query, entries, { mode: "auto", options: { limit: 5, recentUserTexts } });
-        content = formatLocatorRows(displayRows(found.results)) ?? null;
+        const options = { limit: 5, recentUserTexts };
+        const [messages, nodes] = await Promise.all([
+          index.queryRanked(query, entries, { mode: "auto", options }),
+          summaries ? index.queryRanked(query, entries, { mode: "auto", options: { ...options, summaries: true } }) : undefined,
+        ]);
+        content = formatLocatorRows(displayRows(messages.results), nodes && displayRows(nodes.results)) ?? null;
       }
       pi.appendEntry(HINT_ENTRY_TYPE, { timestamp: last.timestamp, content });
       records.set(last.timestamp, content);

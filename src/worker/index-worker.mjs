@@ -44,6 +44,8 @@ async function handle(message, timer, state) {
   if (!slot) throw new Error('Unknown worker index');
   if (message.type === 'begin') {
     slot.generation = message.generation;
+    // Advance the unchanged companion before a query can overtake live preindex batches.
+    if (message.reuseIndexKey !== undefined) slotFor(message.reuseIndexKey).generation = message.generation;
     slot.eligibleCount = message.eligibleCount;
     slot.append = message.append;
     slot.includeIneligible = message.includeIneligible === true;
