@@ -1,8 +1,8 @@
 // SQLite owns the stemming algorithm. The helper retains only one lexeme, and
 // shares the index connection's lifetime; the cache contains no document text.
 export function createStemmer(db) {
-  db.exec(`CREATE VIRTUAL TABLE porter_helper USING fts5(token, tokenize='porter ascii');
-    CREATE VIRTUAL TABLE porter_vocabulary USING fts5vocab(porter_helper, 'instance');`);
+  db.exec(`CREATE VIRTUAL TABLE temp.porter_helper USING fts5(token, tokenize='porter ascii');
+    CREATE VIRTUAL TABLE temp.porter_vocabulary USING fts5vocab('temp', 'porter_helper', 'instance');`);
   const insert = db.prepare('INSERT INTO porter_helper(token) VALUES (?)');
   const clear = db.prepare('DELETE FROM porter_helper');
   const vocabulary = db.prepare('SELECT term FROM porter_vocabulary ORDER BY offset');
