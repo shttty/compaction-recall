@@ -113,4 +113,4 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s test -p 'test_*.py'
 
 ## 许可
 
-[MIT](https://github.com/shttty/compaction-recall/blob/main/LICENSE)。第三方软件与数据集的归属说明见 [第三方声明](https://github.com/shttty/compaction-recall/blob/main/THIRD_PARTY_NOTICES.zh-CN.md)。
+[MIT + NO CLAUDE (MITNC-1.0)](https://github.com/shttty/compaction-recall/blob/main/LICENSE)。第三方软件与数据集的归属说明见 [第三方声明](https://github.com/shttty/compaction-recall/blob/main/THIRD_PARTY_NOTICES.zh-CN.md)。

@@ -114,4 +114,4 @@ Tests use synthetic fixtures and isolated agent directories. Live benchmarks nee
 
 ## License
 
-[MIT](https://github.com/shttty/compaction-recall/blob/main/LICENSE). Third-party software and dataset attribution are listed in [THIRD_PARTY_NOTICES.md](https://github.com/shttty/compaction-recall/blob/main/THIRD_PARTY_NOTICES.md).
+[MIT + NO CLAUDE (MITNC-1.0)](https://github.com/shttty/compaction-recall/blob/main/LICENSE). Third-party software and dataset attribution are listed in [THIRD_PARTY_NOTICES.md](https://github.com/shttty/compaction-recall/blob/main/THIRD_PARTY_NOTICES.md).
