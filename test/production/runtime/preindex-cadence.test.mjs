@@ -32,9 +32,15 @@ test('independent tool-round OR trigger counts parallel/error-result batches onc
  cadence.reset();assert.equal(cadence.toolBatch(batch('a')),false);assert.equal(cadence.toolRounds,1);
 });
 
+test('by default one exchange or one tool batch is due',()=>{
+ const cadence=new PreindexCadence();
+ cadence.userMessage();assert.equal(cadence.end([{role:'assistant'}]),true);cadence.scheduled();
+ assert.equal(cadence.toolBatch({messageEntryId:'a',message:{role:'assistant'},toolResults:[{}]}),true);
+});
+
 test('either threshold atomically resets both counters on scheduling; later activity survives',()=>{
  for(const trigger of ['user','tool']){
-  const cadence=new PreindexCadence();
+  const cadence=new PreindexCadence(10,10);
   for(let i=0;i<9;i++){cadence.userMessage();cadence.end([{role:'assistant',stopReason:'stop'}]);cadence.toolBatch({messageEntryId:`b${i}`,message:{role:'assistant'},toolResults:[{}]});}
   if(trigger==='user'){cadence.userMessage();assert.equal(cadence.end([{role:'assistant'}]),true);}
   else assert.equal(cadence.toolBatch({messageEntryId:'b9',message:{role:'assistant'},toolResults:[{}]}),true);

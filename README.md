@@ -43,7 +43,7 @@ The model has three tools for this:
 
 The search matches words rather than meaning. However, the model can try several related keywords on its own, which gives results similar to semantic search.
 
-It covers the compacted part of the current branch, but not other sessions or abandoned branches, and anything you removed or rewrote in the current branch stays hidden. Tool output isn't indexed, although the model can still open it if it has the entry ID. Thinking and images are left out entirely.
+It covers the compacted part of the current branch, but not other sessions or abandoned branches, and anything you removed or rewrote in the current branch stays hidden. Tool calls and tool output aren't indexed, although `history_grep` still searches tool names and arguments, and the model can open either one if it has the entry ID. Thinking and images are left out entirely.
 
 While the search itself is local, whatever it finds ends up in the model's context and is therefore sent to your model provider. The attached excerpts are also saved in the session file, which is worth remembering before you share one.
 
@@ -96,8 +96,9 @@ These are all the fields with their default values:
   "jieba": true,
   "autoGate": 280,
   "snippetBudget": 240,
+  "repeatInterval": 7,
   "recallTimeoutMs": 5000,
-  "preindex": { "userCycles": 10, "toolRounds": 10 },
+  "preindex": { "userCycles": 1, "toolRounds": 1 },
   "trace": false
 }
 ```
@@ -108,9 +109,10 @@ These are all the fields with their default values:
 | `jieba` | `true` | Uses jieba to split Chinese words in automatic searches. When off, the built-in `Intl.Segmenter` is used instead. | `COMPACTION_RECALL_JIEBA` (`on`/`off`) |
 | `autoGate` | `280` | Messages longer than this get no excerpts, because long messages are usually task instructions and tend to pull in unrelated history. The model can still search on its own. Chinese characters count as 2, everything else as 1. | `COMPACTION_RECALL_AUTO_GATE` |
 | `snippetBudget` | `240` | Maximum length of each excerpt, counted the same way. Applies to attached excerpts and `history_recall` results. | `COMPACTION_RECALL_SNIPPET_BUDGET` |
+| `repeatInterval` | `7` | An entry attached as an excerpt isn't attached again for this many of your following messages, so the same lines don't keep showing up. `0` removes the limit. Compaction starts the count over, and `history_recall` isn't affected. | `COMPACTION_RECALL_REPEAT_INTERVAL` |
 | `recallTimeoutMs` | `5000` | Timeout in milliseconds for searches the model makes itself. A SQLite query that has already started can't be interrupted, so the response may arrive a little later. | `COMPACTION_RECALL_QUERY_TIMEOUT_MS` |
-| `preindex.userCycles` | `10` | Updates the index ahead of time after this many exchanges, from `1` to `100`. Reaching either this or the next limit triggers an update. | `COMPACTION_RECALL_PREINDEX_TURNS` |
-| `preindex.toolRounds` | `10` | Updates the index ahead of time after this many batches of tool calls, from `1` to `100`. Parallel calls in one batch count once. | `COMPACTION_RECALL_PREINDEX_TOOL_ROUNDS` |
+| `preindex.userCycles` | `1` | Updates the index ahead of time after this many exchanges, from `1` to `100`. Reaching either this or the next limit triggers an update. | `COMPACTION_RECALL_PREINDEX_TURNS` |
+| `preindex.toolRounds` | `1` | Updates the index ahead of time after this many batches of tool calls, from `1` to `100`. Parallel calls in one batch count once. | `COMPACTION_RECALL_PREINDEX_TOOL_ROUNDS` |
 | `trace` | `false` | Records search diagnostics, and needs the log path below to be set. The log contains conversation text, so keep it private. | Configuration file only |
 | `COMPACTION_RECALL_TIMING_FILE` | Unset | Where to write the timing log, in JSONL format. Nothing is logged if it is unset. | Environment only |
 

@@ -1,6 +1,6 @@
 /** Independent completed-user-cycle and completed-model/tool-batch triggers. */
 export class PreindexCadence {
- constructor(every=10,toolEvery=10){
+ constructor(every=1,toolEvery=1){
   for(const value of [every,toolEvery])if(!Number.isInteger(value)||value<1||value>100)throw new Error('Preindex thresholds must be integers from 1 to 100');
   this.every=every;this.toolEvery=toolEvery;this.reset();
  }

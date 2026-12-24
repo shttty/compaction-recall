@@ -22,7 +22,7 @@ export default function(pi: ExtensionAPI) {
       pi.on("session_shutdown", () => { recallTrace.flush(); });
     }
     const index = registerIndexLifecycle(pi, config);
-    registerAutomaticContext(pi, index);
+    registerAutomaticContext(pi, index, config.repeatInterval);
     registerRecall(pi, index, recallTrace);
   }
   registerGrep(pi, mode);

@@ -43,7 +43,7 @@ omp plugin install pi-compaction-recall
 
 它是按字面匹配的，并不理解意思。不过模型可以自己换多个相近的关键词去检索，达到和语义检索类似的效果。
 
-搜索范围是当前分支里已经被压缩的那部分，其他会话和放弃掉的分支不在内，你在当前分支里删掉或改写过的内容也不会再被翻出来。工具的输出没有放进索引，不过模型知道 ID 的话还是可以打开看，思考内容和图片则完全不包含。
+搜索范围是当前分支里已经被压缩的那部分，其他会话和放弃掉的分支不在内，你在当前分支里删掉或改写过的内容也不会再被翻出来。工具调用和工具输出都没有放进索引，不过 `history_grep` 仍能搜到工具名和参数，模型知道 ID 的话两者都能打开看，思考内容和图片则完全不包含。
 
 虽然搜索在本地进行，但搜到的内容最后会进入模型的上下文，也就会发给你用的模型服务商。自动附上的片段还会保存在会话文件里，分享会话之前最好留意一下。
 
@@ -96,8 +96,9 @@ omp plugin install pi-compaction-recall
   "jieba": true,
   "autoGate": 280,
   "snippetBudget": 240,
+  "repeatInterval": 7,
   "recallTimeoutMs": 5000,
-  "preindex": { "userCycles": 10, "toolRounds": 10 },
+  "preindex": { "userCycles": 1, "toolRounds": 1 },
   "trace": false
 }
 ```
@@ -108,9 +109,10 @@ omp plugin install pi-compaction-recall
 | `jieba` | `true` | 自动搜索时用 jieba 给中文分词，关掉后改用系统自带的 `Intl.Segmenter`。 | `COMPACTION_RECALL_JIEBA`（`on`/`off`） |
 | `autoGate` | `280` | 消息超过这个长度就不自动附片段，因为长消息多半是在交代任务，容易带进不相关的历史。模型仍然可以自己搜。汉字按 2 计，其他字符按 1 计。 | `COMPACTION_RECALL_AUTO_GATE` |
 | `snippetBudget` | `240` | 每条片段的长度上限，计算方式同上，自动附上的片段和 `history_recall` 的结果都受它控制。 | `COMPACTION_RECALL_SNIPPET_BUDGET` |
+| `repeatInterval` | `7` | 一条原文附过之后，你接下来的这么多条消息里不再附它，免得同样的内容反复出现；`0` 表示不限制。压缩之后重新计数，`history_recall` 不受影响。 | `COMPACTION_RECALL_REPEAT_INTERVAL` |
 | `recallTimeoutMs` | `5000` | 模型主动搜索时的超时时间，单位毫秒。已经开始的 SQLite 查询没法中途打断，所以实际返回可能会晚一些。 | `COMPACTION_RECALL_QUERY_TIMEOUT_MS` |
-| `preindex.userCycles` | `10` | 每完成多少轮对话就提前更新一次索引，范围 `1`–`100`。它和下一项只要满足一个就会触发。 | `COMPACTION_RECALL_PREINDEX_TURNS` |
-| `preindex.toolRounds` | `10` | 每完成多少批工具调用就提前更新一次索引，范围 `1`–`100`，同一批里的并行调用只算一次。 | `COMPACTION_RECALL_PREINDEX_TOOL_ROUNDS` |
+| `preindex.userCycles` | `1` | 每完成多少轮对话就提前更新一次索引，范围 `1`–`100`。它和下一项只要满足一个就会触发。 | `COMPACTION_RECALL_PREINDEX_TURNS` |
+| `preindex.toolRounds` | `1` | 每完成多少批工具调用就提前更新一次索引，范围 `1`–`100`，同一批里的并行调用只算一次。 | `COMPACTION_RECALL_PREINDEX_TOOL_ROUNDS` |
 | `trace` | `false` | 记录搜索诊断信息，需要同时设置下面的日志路径。日志里会有对话内容，请不要公开。 | 只能写在配置文件里 |
 | `COMPACTION_RECALL_TIMING_FILE` | 未设置 | 耗时日志的保存路径，格式为 JSONL，不设置就不记录。 | 只能用环境变量 |
 

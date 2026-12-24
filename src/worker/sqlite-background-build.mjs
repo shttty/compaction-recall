@@ -26,12 +26,19 @@ export function prepareIndex(index, branch, preindexLive) {
  const eligibleCount = index.compacted.length;
  const same = next.length === index.entries.length && next.every((entry, i) => entry === index.entries[i]);
  if (same && index.eligibleCount === eligibleCount && index.preparation) return index.preparation;
- let append = index.ready && next.length >= index.entries.length && index.entries.every((entry, i) => entry === next[i]);
+ const extending = next.length >= index.entries.length && index.entries.every((entry, i) => entry === next[i]);
+ let append = index.ready && extending, writes = false;
  const seen = new Set(index.entries.filter(entry => ['user', 'assistant'].includes(entry.message.role)).map(entry => entry.id));
  for (const entry of next.slice(index.entries.length)) {
   if (!['user', 'assistant'].includes(entry.message.role)) continue;
   if (seen.has(entry.id)) append = false;
+  writes ||= seen.has(entry.id) || locatorText(entry.message) !== '';
   seen.add(entry.id);
+ }
+ // Nothing for the worker: only move the recorded position, so the next append still extends it.
+ if (index.preparation && extending && !writes && index.eligibleCount === eligibleCount) {
+  index.entries = next;
+  return index.preparation;
  }
  const from = append ? index.entries.length : 0;
  const serveOld = append && index.eligibleCount === eligibleCount;

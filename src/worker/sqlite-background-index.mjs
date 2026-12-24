@@ -151,7 +151,7 @@ export class SQLiteBackgroundIndex {
   } catch { /* Optional diagnostics cannot invalidate a completed index. */ }
  }
  /** @param {unknown} query @param {import('@earendil-works/pi-coding-agent').SessionEntry[]} branch
-  * @param {{mode?: 'auto' | 'manual', options?: {limit?: number, offset?: number, page?: boolean, recentUserTexts?: string[]}, timeoutMs?: number}} settings */
+  * @param {{mode?: 'auto' | 'manual', options?: {limit?: number, offset?: number, page?: boolean, recentUserTexts?: string[], includeUncompacted?: boolean}, timeoutMs?: number}} settings */
  async queryRanked(query, branch, { mode = 'auto', options = {}, timeoutMs = this.recallTimeoutMs } = {}) {
   let check;
   if (mode === 'manual') {
@@ -165,7 +165,8 @@ export class SQLiteBackgroundIndex {
   this.activeQueries++;
   try {
    const preparation = this.prepare(branch), generation = this.generation;
-   const wait = async () => { if (!this.serveWhilePreparing) await preparation; };
+   // The compacted table is unchanged while an append runs; a search of everything needs the new rows.
+   const wait = async () => { if (!this.serveWhilePreparing || options.includeUncompacted) await preparation; };
    if (this.timer) await this.timer.runAsync('critical_path_index_wait', wait); else await wait();
    if (generation !== this.generation || this.disposed) throw cancelled();
    if (this.failed) throw this.failure ?? new Error('Index worker unavailable');
@@ -191,7 +192,7 @@ export class SQLiteBackgroundIndex {
   }
  }
  /** @param {unknown} query @param {import('@earendil-works/pi-coding-agent').SessionEntry[]} branch
-  * @param {{limit?: number, offset?: number}} options
+  * @param {{limit?: number, offset?: number, includeUncompacted?: boolean}} options includeUncompacted also searches history not compacted yet.
   * @returns {Promise<{total: number, page: ReturnType<typeof import('../sqlite/sqlite-page.mjs').sqliteRecallPage>, ids: string[]}>} */
  async queryPage(query, branch, options = {}) {
   return /** @type {any} */ (await this.queryRanked(query, branch, { mode: 'manual', options: { ...options, page: true } }));

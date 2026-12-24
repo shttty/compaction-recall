@@ -21,14 +21,15 @@ const tools = b => {
 };
 const rows = text => text?.split('\n').filter(line => line.startsWith('{')).map(JSON.parse) ?? [];
 
-test('name, command/path and Chinese input-only terms are searchable through all entrypoints', async () => {
+test('tool names and input-only terms are found by grep and expand, not by automatic hints or recall', async () => {
  const call = msg('call', [{ type: 'text', text: 'Ordinary prose.' }, { type: 'toolCall', name: 'search_archive', arguments: { z: 3, command: 'cat /project/数据库/session_store.json', query: '压缩边界' } }]);
  const b = branch([call]), run = tools(b);
  for (const query of ['search_archive', 'session_store', '数据库', '压缩边界']) {
-  assert.deepEqual((await run.locators(query + '??')).map(r => r.id), ['call']);
-  assert.deepEqual(rows((await run('history_recall', { concepts: [[query]] })).content[0].text).map(r => r.id), ['call']);
+  assert.deepEqual(await run.locators(query + '??'), []);
+  assert.equal((await run('history_recall', { concepts: [[query]] })).details.total, 0);
   assert.ok((await run('history_grep', { pattern: query })).details.total > 0);
  }
+ assert.deepEqual((await run.locators('Ordinary prose')).map(r => r.id), ['call']);
  const expanded = (await run('history_expand', { id: 'call', before: 0, after: 0 })).content[0].text;
  assert.match(expanded, /Ordinary prose/); assert.match(expanded, /search_archive/); assert.match(expanded, /session_store.json/); assert.match(expanded, /压缩边界/);
  assert.match(searchableEntryText(call), /"command":.*"query":.*"z":3/);
@@ -58,10 +59,12 @@ test('thinking, image data and stray text fields on calls stay excluded without 
   assert.equal((await run('history_grep', { pattern: query })).details.total, 0);
   assert.doesNotMatch(entryText(e), new RegExp(query));
  }
- for (const query of ['visibleBody', 'visibleTool', 'visibleInput']) {
-  assert.deepEqual((await run.locators(query)).map(row => row.id), ['mixed']);
-  assert.deepEqual(rows((await run('history_recall', { concepts: [[query]] })).content[0].text).map(row => row.id), ['mixed']);
- }
+assert.deepEqual((await run.locators('visibleBody')).map(row => row.id), ['mixed']);
+assert.deepEqual(rows((await run('history_recall', { concepts: [['visibleBody']] })).content[0].text).map(row => row.id), ['mixed']);
+for (const query of ['visibleTool', 'visibleInput']) {
+  assert.equal((await run('history_grep', { pattern: query })).details.total, 1);
+  assert.equal((await run('history_recall', { concepts: [[query]] })).details.total, 0);
+}
 });
 
 test('tool argument serialization is deterministic, untruncated, null/cycle safe and nonmutating', () => {

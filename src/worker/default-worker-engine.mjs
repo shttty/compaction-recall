@@ -9,25 +9,28 @@ const renderPage = (rows, options, bounds) => sqliteRecallPage(rows, options, bo
 export function createWorkerEngine({ autoGate = 280, snippetBudget = 240, jieba = true } = {}) {
   autoGate = parseAutoGate(autoGate);
   let index;
-  let documents = [];
+  let documents = [], boundary = 0;
   return {
+    // The whole branch is indexed; entries from eligibleCount on are searched only when everything is asked for.
     commit(entries, { eligibleCount, append = false, timer }) {
-      const next = entries.filter(entry => entry.sourcePosition < eligibleCount).map(entry => ({
+      const next = entries.map(entry => ({
         id: entry.id, text: entry.message.content, sourcePosition: entry.sourcePosition,
         date: entry.timestamp.slice(0, 10), timestamp: entry.timestamp, role: entry.message.role,
       }));
       const same = (left, right) => left.id === right.id && left.text === right.text && left.sourcePosition === right.sourcePosition && left.timestamp === right.timestamp && left.role === right.role;
-      const changed = !index || next.length !== documents.length || next.some((entry, i) => !same(entry, documents[i]));
+      // New entries and a boundary moving forward update the index; anything else rebuilds it.
+      const kept = index && eligibleCount >= boundary && documents.length <= next.length && documents.every((entry, i) => same(entry, next[i]));
+      const changed = !kept || next.length > documents.length || eligibleCount > boundary;
       const knownIds = new Set(documents.map(document => document.id));
       const additions = next.slice(documents.length);
-      const appendable = changed && index && append && next.length > documents.length && documents.every((entry, i) => same(entry, next[i])) && additions.every(entry => !knownIds.has(entry.id) && knownIds.add(entry.id));
+      const appendable = changed && kept && append && additions.every(entry => !knownIds.has(entry.id) && knownIds.add(entry.id));
       if (appendable) {
-        measured(timer, 'postings_append', () => index.append(additions));
-        documents = next;
+        measured(timer, 'postings_append', () => index.update(additions, eligibleCount));
       } else if (changed) {
-        const replacement = measured(timer, 'postings_activation', () => createIndex(next, { jieba, autoGate, snippetBudget, measured, renderPage }));
-        index?.close(); index = replacement; documents = next;
+        const replacement = measured(timer, 'postings_activation', () => createIndex(next, { jieba, autoGate, snippetBudget, eligibleCount, measured, renderPage }));
+        index?.close(); index = replacement;
       }
+      documents = next; boundary = eligibleCount;
       timer?.mark('worker_maintenance', { kind: appendable ? 'incremental_update' : changed ? 'build_or_rebuild' : 'activation', entries: index.size, execution: 'worker_thread' });
       return { documents: index.size };
     },

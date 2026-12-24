@@ -7,6 +7,7 @@ import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import register from '../../../src/index.ts';
+import { formatLocatorRows } from '../../../src/history/locator.mjs';
 import { startStub } from '../../fixtures/openai-stub.mjs';
 
 const WORDS = ['quasar', 'nebula', 'orchard', 'harvest', 'saturn', 'jupiter'];
@@ -17,7 +18,7 @@ const hintIds = text => [...text.matchAll(/"id":"([^"]+)"/g)].map(match => match
 const userMessage = content => ({ role: 'user', content, timestamp: Date.now() });
 
 /** A real SDK session over one compacted record per word, talking to the loopback stub. */
-async function open(t, mode = 'one-at-a-time') {
+async function open(t, mode = 'one-at-a-time', { repeatInterval, records = WORDS.map(word => [word, `${word} evidence record`]) } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'compaction-recall-hint-'));
   const stub = await startStub();
   writeFileSync(join(root, 'models.json'), JSON.stringify({ providers: { stub: { baseUrl: `${stub.url}/v1`, api: 'openai-completions', apiKey: 'dummy',
@@ -26,9 +27,11 @@ async function open(t, mode = 'one-at-a-time') {
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, cacheWarming: 'off', retry: { enabled: false }, packages: [] });
   const resourceLoader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager, noExtensions: true, noSkills: true,
     noPromptTemplates: true, noThemes: true, noContextFiles: true, extensionFactories: [register] });
-  await resourceLoader.reload();
+  if (repeatInterval !== undefined) process.env.COMPACTION_RECALL_REPEAT_INTERVAL = repeatInterval;
+  await resourceLoader.reload(); // The configuration is read here.
+  delete process.env.COMPACTION_RECALL_REPEAT_INTERVAL;
   const manager = SessionManager.inMemory(root);
-  const ids = Object.fromEntries(WORDS.map(word => [word, manager.appendMessage(userMessage(`${word} evidence record`))]));
+  const ids = Object.fromEntries(records.map(([key, text]) => [key, manager.appendMessage(userMessage(text))]));
   const kept = manager.appendMessage(userMessage('retained'));
   manager.appendCompaction('Earlier conversation compacted.', kept, 1000);
   const { session } = await createAgentSession({ cwd: root, agentDir: root, sessionManager: manager, settingsManager, modelRuntime, resourceLoader,
@@ -46,6 +49,22 @@ async function open(t, mode = 'one-at-a-time') {
     hints: () => manager.getBranch().filter(entry => entry.type === 'custom_message' && entry.customType === 'compaction-recall'),
   };
 }
+
+/** Send `texts` as prompts, or queue them together behind one tool-calling 'ok' prompt. */
+async function say(s, way, ...texts) {
+  if (way === 'prompt') { for (const text of texts) await s.session.prompt(text); return; }
+  const held = s.stub.hold({ tool: true });
+  const run = s.session.prompt('ok');
+  await held.arrived;
+  for (const text of texts) {
+    await s.session[way](text);
+    await new Promise(resolve => setTimeout(resolve, 2)); // Queued messages are told apart by their timestamps.
+  }
+  held.release();
+  await run;
+}
+/** Turns too short to be looked up. */
+const pass = async (s, turns) => { for (let i = 0; i < turns; i++) await s.session.prompt('ok'); };
 
 function stderrLines(t) {
   const lines = [], write = process.stderr.write.bind(process.stderr);
@@ -72,7 +91,7 @@ function assertHintsArriveWithTheirMessages(requests, expected) {
 
 for (const mode of ['one-at-a-time', 'all']) {
   test(`prompts, steers and follow-ups each get one hint, in the request that carries them (${mode})`, async t => {
-    const s = await open(t, mode);
+    const s = await open(t, mode, { repeatInterval: '0' }); // Every lookup writes, so placement shows.
     // A follow-up queued while a tool runs waits for the loop to end, and so must its hint.
     let held = s.stub.hold({ tool: true });
     let run = s.session.prompt('look up quasar');
@@ -161,7 +180,7 @@ test('no match writes nothing; extension, custom and legacy records add none; hi
 });
 
 test('borrowed topics come from earlier user messages in context, never the current one or a hint', async t => {
-  const s = await open(t);
+  const s = await open(t, 'one-at-a-time', { repeatInterval: '0' });
   await s.session.prompt('look up quasar');
   await s.session.prompt('好的');
   await s.session.prompt(FOLLOW_UP);
@@ -202,3 +221,93 @@ test('a worker that dies at startup is started at most once per user message', a
   }
   assert.deepEqual(s.hints(), []);
 });
+
+for (const way of ['prompt', 'steer', 'followUp']) {
+  for (const after of [7, 8]) {
+    test(`${way}: a record hinted at turn N is ${after < 8 ? 'left out' : 'hinted again'} at turn N+${after}`, async t => {
+      const s = await open(t);
+      await s.session.prompt('look up quasar'); // Turn 1.
+      await pass(s, way === 'prompt' ? after - 1 : after - 2); // A queued message follows one more 'ok'.
+      await say(s, way, 'look up quasar'); // Turn 1 + after.
+      assert.equal(s.hints().length, after < 8 ? 1 : 2);
+      if (after < 8) return;
+      // The repeat counts from its own message, wherever its hint was written.
+      await pass(s, 6);
+      await s.session.prompt('look up quasar');
+      assert.equal(s.hints().length, 2);
+      await s.session.prompt('look up quasar');
+      assert.equal(s.hints().length, 3);
+    });
+  }
+}
+
+for (const way of ['steer', 'followUp']) {
+  for (const mode of ['one-at-a-time', 'all']) {
+    test(`messages queued together count each other, each from its own turn (${way}, ${mode})`, async t => {
+      const s = await open(t, mode);
+      await say(s, way, 'look up nebula', 'look up quasar', 'look up nebula'); // Turns 2 to 4.
+      assert.deepEqual(s.hints().map(entry => hintIds(entry.content)), [[s.ids.nebula], [s.ids.quasar]]);
+      await pass(s, 5);
+      await s.session.prompt('look up quasar'); // Turn 3 + 7.
+      assert.equal(s.hints().length, 2);
+      await s.session.prompt('look up quasar');
+      assert.equal(s.hints().length, 3);
+    });
+  }
+}
+
+test('a zero interval hints a record every time', async t => {
+  const s = await open(t, 'one-at-a-time', { repeatInterval: '0' });
+  await s.session.prompt('look up quasar');
+  await s.session.prompt('look up quasar');
+  assert.deepEqual(s.hints().map(entry => hintIds(entry.content)), [[s.ids.quasar], [s.ids.quasar]]);
+});
+
+test('compaction starts the count again', async t => {
+  const s = await open(t);
+  await s.session.prompt('look up quasar');
+  await s.session.prompt('look up quasar');
+  assert.equal(s.hints().length, 1);
+  s.manager.appendCompaction('Again.', s.manager.getLeafId(), 1000);
+  await s.session.prompt('look up quasar');
+  assert.equal(s.hints().length, 2);
+  assert.ok(hintIds(s.hints()[1].content).includes(s.ids.quasar));
+});
+
+test('recent records leave the top five without backfill, and an empty hint is not written', async t => {
+  const words = ['amber', 'birch', 'coral', 'delta', 'ember', 'lantern']; // Equal ranks, so the newest come first.
+  const s = await open(t, 'one-at-a-time', { records: words.map(word => [word, `comet evidence ${word}`]) });
+  await s.session.prompt('look up lantern');
+  await s.session.prompt('look up comet');
+  await s.session.prompt('look up comet');
+  const { ids } = s;
+  assert.deepEqual(s.hints().map(entry => hintIds(entry.content)), [[ids.lantern], [ids.ember, ids.delta, ids.coral, ids.birch]]);
+  const recall = s.session.agent.state.tools.find(tool => tool.name === 'history_recall');
+  assert.match((await recall.execute('hint', { concepts: [['lantern']] })).content[0].text, new RegExp(ids.lantern));
+});
+
+// Releases before the repeat interval wrote no details, and OMP appends one hint after the messages it delivers together.
+const LAYOUTS = {
+  'after its message': (s, user, hint) => { user('look up quasar'); hint(); },
+  'before its message': (s, user, hint) => {
+    s.manager.appendMessage({ role: 'assistant', content: [{ type: 'text', text: 'reply' }], api: 'openai-completions', provider: 'stub', model: 'stub',
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: 'stop', timestamp: Date.now() });
+    hint();
+    user('look up quasar');
+  },
+  'after a delivered batch': (s, user, hint) => { user('first of two'); user('look up quasar'); hint(); },
+};
+for (const [name, write] of Object.entries(LAYOUTS)) {
+  for (const after of [7, 8]) {
+    test(`a hint without details ${name} counts from that message (N+${after})`, async t => {
+      const s = await open(t);
+      const user = content => s.manager.appendMessage(userMessage(content));
+      const content = formatLocatorRows([{ id: s.ids.quasar, date: '2026-10-06', role: 'user', snippet: 'quasar evidence record' }]);
+      write(s, user, () => s.manager.appendCustomMessageEntry('compaction-recall', content, false));
+      for (let i = 1; i < after; i++) user('ok');
+      await s.session.prompt('look up quasar');
+      assert.equal(s.hints().length, after < 8 ? 1 : 2);
+    });
+  }
+}

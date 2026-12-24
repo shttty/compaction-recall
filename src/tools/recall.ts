@@ -8,7 +8,7 @@ export function registerRecall(pi: ExtensionAPI, index: SQLiteBackgroundIndex, r
   pi.registerTool({
     name: "history_recall",
     label: "History recall",
-    description: `Lexical search over this branch's compacted history (not semantic). Returns ids + snippets as hints; use history_expand to verify exact details before relying on them. Covers user/assistant messages and tool-call arguments, not tool results.
+    description: `Lexical search over this branch's compacted history (not semantic). Returns ids + snippets as hints; use history_expand to verify exact details before relying on them. Covers the body text of user and assistant messages; use history_grep to find commands, file paths and the contents of edits.
 
 Minimal: {"concepts": [["dnf"]]}
 

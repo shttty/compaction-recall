@@ -47,25 +47,34 @@ function surfaceBranches(spans) {
 }
 
 
-export function createIndex(documents, { jieba = true, autoGate = 280, snippetBudget, measured = (_timer, _stage, work) => work(), renderPage } = {}) {
+export function createIndex(documents, { jieba = true, autoGate = 280, snippetBudget, eligibleCount, measured = (_timer, _stage, work) => work(), renderPage } = {}) {
   const han = createHanSegmentation(jieba);
   autoGate = parseAutoGate(autoGate);
   const budget = Number.isSafeInteger(snippetBudget) && snippetBudget > 0 ? snippetBudget : 240;
   const { tokenize, tokenizeSpans } = han.tokenizer;
-  const { corpus, stem, match, count, autoFrequency, appendDocuments, close } = createStore(documents, tokenize);
+  const { corpus, stem, match, count, autoFrequency, everything, update, close } = createStore(documents, tokenize, eligibleCount);
 
 
   const materialize = createMaterializer({ corpus, stem, tokenizeSpans, budget, measured });
   const automaticRows = createAutomaticQuery({ han, stem, autoFrequency, autoGate, collect });
 
-  function collect(expression, snippetTerms, timer, check, { limit = -1, offset = 0, eligibleCount = -1 } = {}) {
+  function collect(expression, snippetTerms, timer, check, { limit = -1, offset = 0 } = {}) {
     check?.();
-    const eligible = Number.isSafeInteger(eligibleCount) && eligibleCount >= 0 ? eligibleCount : -1;
-    const total = measured(timer, 'native_count', () => count.get(expression, eligible, eligible).total);
+    const total = measured(timer, 'native_count', () => count.get(expression).total);
     check?.();
-    const native = measured(timer, 'native_query', () => match.all(expression, eligible, eligible, limit, offset));
+    const native = measured(timer, 'native_query', () => match.all(expression, limit, offset));
     check?.(); // SQLite is synchronous and cannot check a deadline inside MATCH.
     return { total, results: materialize(native, snippetTerms, timer, check) };
+  }
+  // Uncompacted records too: those whose text holds a surface verbatim come first, each part newest first.
+  function collectEverything(expression, surfaces, snippetTerms, timer, check, { limit = -1, offset = 0 }) {
+    check?.();
+    const native = measured(timer, 'native_query', () => everything.all(expression));
+    check?.();
+    const verbatim = ({ rowid }) => surfaces.some(surface => corpus[rowid - 1].text.includes(surface));
+    const ranked = [...native.filter(verbatim), ...native.filter(row => !verbatim(row))];
+    const page = ranked.slice(offset, limit < 0 ? undefined : offset + limit);
+    return { total: ranked.length, results: materialize(page, snippetTerms, timer, check) };
   }
   function conceptRows(query, timer, check, options) {
     check?.();
@@ -107,19 +116,20 @@ export function createIndex(documents, { jieba = true, autoGate = 280, snippetBu
     const terms = new Set(normalized.concepts.flatMap(group => group.flatMap(surface => analyses.get(surface).terms)));
     const snippets = [...terms].map(term => ({ term }));
     check?.();
-    return { ...collect(plan.match, snippets, timer, check, options), warnings };
+    if (!options.includeUncompacted) return { ...collect(plan.match, snippets, timer, check, options), warnings };
+    return { ...collectEverything(plan.match, normalized.concepts.flat(), snippets, timer, check, options), warnings };
   }
   return {
     get size() { return corpus.length; },
-    append(documents) { appendDocuments(documents); },
-    queryRows(query, { mode = 'manual', timer, check, limit, offset = 0, eligibleCount = -1, recentUserTexts = [] } = {}) {
-      return mode === 'auto' ? automaticRows(query, timer, limit, offset, eligibleCount, recentUserTexts) : conceptRows(query, timer, check, { limit, offset, eligibleCount });
+    update(documents, eligibleCount) { update(documents, eligibleCount); },
+    queryRows(query, { mode = 'manual', timer, check, limit, offset = 0, recentUserTexts = [], includeUncompacted } = {}) {
+      return mode === 'auto' ? automaticRows(query, timer, limit, offset, recentUserTexts) : conceptRows(query, timer, check, { limit, offset, includeUncompacted });
     },
     queryPage(query, options = {}, { timer, check } = {}) {
       const limit = options.limit ?? 50, offset = options.offset ?? 0;
       if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new RangeError('limit must be an integer from 1 to 50');
       if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError('offset must be a nonnegative safe integer');
-      const found = conceptRows(query, timer, check, { limit, offset, eligibleCount: options.eligibleCount });
+      const found = conceptRows(query, timer, check, { limit, offset, includeUncompacted: options.includeUncompacted });
       const page = renderPage(found.results, options, { total: found.total, baseOffset: offset, warnings: found.warnings });
       check?.();
       const ids = found.results.slice(0, page.details.returned).map(row => row.id);

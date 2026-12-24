@@ -43,16 +43,15 @@ export function createAutomaticQuery({ han, stem, autoFrequency, autoGate, colle
     }
     return [...new Map(words.map(word => [word.term, word])).values()];
   }
-  function automaticRows(query, timer, limit, offset = 0, eligibleCount = -1, recentUserTexts = []) {
+  function automaticRows(query, timer, limit, offset = 0, recentUserTexts = []) {
     const text = extractText(query);
     if (weightedLength(text) > autoGate) return { skipped: true, total: 0, results: [], queryTerms: [] };
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) throw new RangeError('limit must be a non-negative safe integer');
     if (Buffer.byteLength(text.trim(), 'utf8') <= AUTO_MIN_TEXT_BYTES) return { skipped: true, total: 0, results: [], queryTerms: [] };
-    const eligible = Number.isSafeInteger(eligibleCount) && eligibleCount >= 0 ? eligibleCount : -1;
     const frequencies = new Map();
     const analyze = input => automaticWords(input).filter(word => !STOPWORDS.has(word.surface)).map(word => {
       const expression = porterTerm(word.term, stem);
-      if (!frequencies.has(expression)) frequencies.set(expression, autoFrequency.get(expression, eligible, eligible).total);
+      if (!frequencies.has(expression)) frequencies.set(expression, autoFrequency.get(expression).total);
       return { ...word, expression, frequency: frequencies.get(expression) };
     });
     // Unseen words cannot anchor a hint, but must not block borrowing a known topic.
@@ -69,7 +68,7 @@ export function createAutomaticQuery({ han, stem, autoFrequency, autoGate, colle
     if (!usable.length) return { skipped: false, total: 0, results: [], queryTerms };
     const expression = usable.map(word => word.expression).join(' OR ');
     const terms = [...new Set(queryTerms.flatMap(term => term.split(' ')))].map(term => ({ term, stem: true }));
-    const found = collect(expression, terms, timer, undefined, { limit, offset, eligibleCount });
+    const found = collect(expression, terms, timer, undefined, { limit, offset });
     return { skipped: false, ...found, queryTerms };
   }
   return automaticRows;

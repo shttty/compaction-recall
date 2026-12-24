@@ -30,11 +30,12 @@ The configuration file is at `$PI_CODING_AGENT_DIR/extensions/compaction-recall.
   "jieba": true,
   "autoGate": 280,
   "snippetBudget": 240,
+  "repeatInterval": 7,
   "recallTimeoutMs": 5000,
   "trace": false,
   "preindex": {
-    "userCycles": 10,
-    "toolRounds": 10
+    "userCycles": 1,
+    "toolRounds": 1
   }
 }
 ```
@@ -47,9 +48,10 @@ Configuration is read once when the extension loads; reload after making changes
 | `jieba` | `true` | Sets Han word boundaries for automatic queries with jieba. When disabled, automatic queries use `Intl.Segmenter`. Use a boolean in the file and `on` / `off` in the environment. | `COMPACTION_RECALL_JIEBA` |
 | `autoGate` | `280` | Skips automatic hints when the user message exceeds this weighted length; explicit tool calls are unaffected. A positive safe integer. | `COMPACTION_RECALL_AUTO_GATE` |
 | `snippetBudget` | `240` | Weighted-length budget for each original-text excerpt in automatic hints and explicit recall. A positive safe integer. | `COMPACTION_RECALL_SNIPPET_BUDGET` |
+| `repeatInterval` | `7` | Number of following user messages during which an entry already given in an automatic hint is left out of later hints; `0` removes the limit. A non-negative safe integer. | `COMPACTION_RECALL_REPEAT_INTERVAL` |
 | `recallTimeoutMs` | `5000` | Cooperative timeout threshold for explicit recall, in milliseconds. A positive safe integer. | `COMPACTION_RECALL_QUERY_TIMEOUT_MS` |
-| `preindex.userCycles` | `10` | Number of completed user interaction cycles before prewarming; range `1` to `100`. | `COMPACTION_RECALL_PREINDEX_TURNS` |
-| `preindex.toolRounds` | `10` | Number of completed tool-call batches before prewarming; range `1` to `100`. Parallel calls in the same batch count only once. | `COMPACTION_RECALL_PREINDEX_TOOL_ROUNDS` |
+| `preindex.userCycles` | `1` | Number of completed user interaction cycles before prewarming; range `1` to `100`. | `COMPACTION_RECALL_PREINDEX_TURNS` |
+| `preindex.toolRounds` | `1` | Number of completed tool-call batches before prewarming; range `1` to `100`. Parallel calls in the same batch count only once. | `COMPACTION_RECALL_PREINDEX_TOOL_ROUNDS` |
 | `trace` | `false` | Records content-bearing retrieval diagnostics; a timing file must also be specified. Accepts only a boolean. | None; file configuration only |
 
 Weighted length counts each Chinese character as 2 and each other Unicode code point as 1. Reaching either prewarming threshold triggers prewarming. Retrieval, prewarming, and trace configuration apply only to `full`; timing logs are available in both modes.
@@ -57,7 +59,7 @@ Weighted length counts each Chinese character as 2 and each other Unicode code p
 ### Handling configuration errors
 
 - If the file does not exist, environment variables or defaults are used silently. If the file is unreadable, contains invalid JSON, or exceeds 65,536 bytes, it is ignored with a warning; unknown fields are ignored with a warning.
-- Numeric environment variables must be decimal integer strings. Invalid values for `autoGate`, `snippetBudget`, and `recallTimeoutMs` fall back to defaults; an invalid environment override does not fall back to the file value.
+- Numeric environment variables must be decimal integer strings. Invalid values for `autoGate`, `snippetBudget`, `repeatInterval`, and `recallTimeoutMs` fall back to defaults; an invalid environment override does not fall back to the file value.
 - If a prewarming environment variable is invalid, a valid file value is retained; otherwise, the default is used.
 - An invalid environment override for `mode` falls back to `full`; an invalid environment override for `jieba` falls back to enabled; an invalid `trace` value falls back to disabled. Diagnostics do not print the contents of invalid configuration values.
 
@@ -75,6 +77,8 @@ The default is `autoGate=280`: automatic queries are still allowed at a weighted
 These rules come from scenario design, not from measured tuning. They target conversational follow-ups: a short reply such as `那个呢` should keep the topic, a generic word should not pull up unrelated history, and weak matches should stay silent. The 10-byte minimum and the 10–240-byte borrowing window were chosen by hand to skip contentless replies and to keep a pasted block from being used for term lookups; synthetic scenario tests in `test/production/tools/automatic-topic.test.mjs` cover topic switches, `继续` and cross-word fragments. A single A/B run on the LME16-English snapshots when the rules were introduced scored 7/16 against 8/16 for the previous code, within single-run noise. LME16 asks one self-contained question per case, so borrowing and the short-message minimum are never exercised there; comparing alternatives such as always prepending the previous user message needs multi-turn sessions with topic switches.
 
 Each user message is looked up once, as it is sent, including steered and follow-up messages. A hit is written to the session as a hidden custom message (`customType: "compaction-recall"`, `display: false`) next to that user message, so the model receives both in the same request; without a hit nothing is written. From then on it is ordinary session history: later requests repeat the same bytes and only append, so the provider's prompt cache keeps the prefix, and the stored user message is never changed. The chat view does not show it, but `/tree` lists it as one more entry, and compaction and branch summaries read it like other context. `history_recall`, `history_grep` and `history_expand` neither search nor return it, and it does not count as a user message. Records written by earlier versions (`compaction-recall:hint:v1`) are ignored. Input whose source is `extension` (other sessions or extensions) gets no hint. Hints provide search leads and may leave relevant facts uncovered; expand the original text to verify important conclusions.
+
+An entry ID given in a hint is left out of the hints for the next `repeatInterval` user messages on the current branch, counting messages that got no hint, and can be given again after that. The top five matches are picked first and the recently given ones are then dropped, so lower-ranked records do not take their places; if none is left, nothing is written. Only rows actually written in a hint count. The count is read back from the hints written since the latest compaction, so compaction starts it over. `history_recall` is not affected.
 
 On Pi, the hint of a message sent while the agent is idle follows that message. The hint of a steered or follow-up message is written at the turn boundary before the message is delivered, so it precedes it, and only a message already queued at that boundary gets one. A message sent while the first prompt's lookup is still running, during a compaction in the middle of a run, or just as the run ends is delivered without a hint; so is a steer sent as a `/skill` or prompt-template command while tools are still running. On OMP, queued messages delivered together are looked up once, as one text. OMP does not tell an extension where a prompt came from, so messages sent by other extensions, and prompts OMP writes itself (such as the one that resumes a turn interrupted by a compaction), can get a hint too.
 
@@ -113,10 +117,10 @@ Keep the query, target ID, and relevant parameters unchanged when paging. After 
 
 ## Scope, indexing, and timeouts
 
-- Reads only history before the most recent compaction boundary on the current branch; does not cross into other sessions, parent sessions, or abandoned branches.
-- recall and grep search user/assistant body text and assistant tool-call names and arguments, but not tool-result bodies, thinking content, images, or compaction summaries; readable tool results can still be expanded by ID.
+- Searches only history before the most recent compaction boundary on the current branch; does not cross into other sessions, parent sessions, or abandoned branches.
+- The index holds only user/assistant body text, so `history_recall` and automatic hints do not find tool names or arguments. `history_grep` searches the body text and also assistant tool-call names and arguments. None of them searches tool-result bodies, thinking content, images, or compaction summaries; tool calls and readable tool results can still be expanded by ID.
 - All tools and automatic hints respect context edits within the branch: omitted entries are invisible, replacements hide the original text, and edits cannot be bypassed to recover old content.
-- The SQLite index resides only in memory. Session switches and compaction trigger maintenance; the index can be reused when compacted content is unchanged and is rebuilt when that content changes. Shutdown waits for the worker to close; no cross-session index is retained.
+- The SQLite index resides only in memory, in two full-text tables: one for messages before the compaction boundary, which is the one the tools and hints search, and one for messages after it. New body text goes into the second table at the prewarming cadence, by default after every exchange and tool-call batch; a round with no new body text writes nothing. Compaction moves messages into the first table without tokenizing them again. New messages and a boundary that moves forward update the index in place; a session or branch switch, an edit to indexed messages, or a boundary that moves back rebuilds it. Shutdown waits for the worker to close; no cross-session index is retained.
 - Worker or transport failures make `history_recall` return an error. A failed automatic lookup writes one timestamped line to stderr, that message goes without a hint, and the turn continues. A failed worker is started again once before the next message's lookup or the next `history_recall` call. The plugin does not silently switch to another retrieval algorithm.
 
 `recallTimeoutMs` covers preparation, queueing, retrieval, and rendering for explicit requests. It is a cooperative timeout: SQLite's synchronous MATCH cannot be preempted, so the plugin discards expired results at checkpoints. The response may arrive later than the configured time. A timeout does not terminate a healthy worker or cancel other requests. If a request times out, narrow the query or use grep instead.
