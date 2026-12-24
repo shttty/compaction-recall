@@ -1,231 +1,254 @@
-# 如何运行 benchmark
+# 评测指南
 
 [English](benchmark.md) | [简体中文](benchmark.zh-CN.md)
 
 [项目说明](../README.zh-CN.md) | [配置与行为参考](PLUGIN.zh-CN.md)
 
-使用 `benchmark/run.py` 比较固定 `LME16-English` / `LME16-Chinese` 题集上的 Pi 原生 / lite / full，以及显式提供的第三方 Pi package，并运行 SWE-chat 派生回忆题。`runner/` 准备、调度并保存运行，`judging/` 定义并执行判分，`sdk/` 运行实际 Pi SDK 并观察证据。benchmark 随源码提供，不进入 npm 包。
+这份文档分两半。前一半给人看，讲测的是什么、16 道题从哪来、怎么判分、成绩如何；后一半是一条从克隆仓库到看报告的操作路线，命令都能直接复制，把整份文档丢给 AI agent，让它照着做就行。评测代码在仓库的 `benchmark/` 目录里，不随 npm 包发布。
 
-离线检查和 `--stage prepare` / `--stage preflight` 不授权付费运行。真实答题和判分须另行授权，会产生模型费用；runner 的 package 压缩始终为零模型调用。下面的示例仅说明用法，不授权模型或网络请求；维护代码的授权也不等于开跑评测的授权。
+## 测什么
 
-## 1. 环境与离线检查
+一段很长的对话被压缩之后，模型还能不能找回里面的细节。同一道题由同一个答题模型、在同一份压缩结果上答三遍，三遍之间只换扩展。Pi 原生什么都不装，模型只看得到摘要和压缩后留下的近期消息；lite 多了 `history_grep` 和 `history_expand`，要靠模型自己去翻原文；full 是默认模式，除了三个工具，还会自动附上历史片段。参考答案只交给裁判，答题模型看不到。
 
-需要 Node.js >=24.18.0、Python 3 和项目锁定依赖。真实运行要求 Linux cgroup v2、systemd 用户服务，以及一个共享运行范围，内存上限为 14 GiB，swap 为零。
+## 16 道题
+
+题目取自 [LongMemEval](https://huggingface.co/datasets/xiaowu0162/longmemeval) 的 M 版本。每道题背后是五百段左右的历史会话，大约五千条消息、一百多万 token，远远装不进一个上下文窗口，压缩是躲不掉的。整个数据集跑下来太贵，我们只固定挑了 16 道，分成两组。
+
+DEV8 是开发扩展时一直在用的 8 道题，其中 6 道问某次会话里提过的一个细节，另外 2 道考时间，一道问两样东西哪个先装好，一道问某次预订是几个月前的事。HARD8 则按规则 `hard8-turn-label-v2` 挑出来：先按数据集标注的证据位置和题型打分，取靠前的一批候选，再要求答案依据分散在至少两段注定会被压缩的历史里，而且不能落在最后保留下来的近期消息中。最后选中的 8 道里有 7 道要跨多次会话汇总，另一道考时间推算。题号和分组记在 [`manifest.json`](../benchmark/data/release-0.1.0/manifest.json) 里，抽题脚本直接读它；数据来源和许可见[同目录的说明](../benchmark/data/release-0.1.0/INDEX.md)。
+
+## 怎么判分
+
+每份答卷交给两位裁判模型，历史成绩用的是 `gpt-6-luna`（xhigh）和 `gpt-6.1-sol`（medium）。严格判分只认回答里明确选定的那一个最终答案：数量要一模一样，要列清单的必须不多不少，给了几个备选却不拍板，或者自己承认是猜的，都算错。此外还有一套独立的 1 到 10 分，给部分正确留点余地，两套互不影响。下面表里的数字都是严格判分答对的题数，主表那一轮两位裁判给出的题数完全一致。
+
+## 成绩
+
+下面是用 `gpt-6-luna`（high）答一轮的结果，压缩摘要也由它生成，每道题在固定的位置压缩三次。这一轮的逐题指标（不含题目和回答正文）在 [`lme16-current-three-arms-20261006.json`](../benchmark/data/lme16-current-three-arms-20261006.json)。
+
+| 模式 | DEV8 | HARD8 | 合计 |
+|---|---:|---:|---:|
+| Pi 原生 | 0/8 | 0/8 | 0/16 |
+| lite | 2/8 | 0/8 | 2/16 |
+| full（默认） | 7/8 | 3/8 | 10/16 |
+
+### 历史最佳
+
+同一个模型我们跑过不止一轮，这张表取的是每组题各自的最高分，所以合计并不是某一轮的实际成绩：
+
+| 模式 | DEV8 | HARD8 | 两组各自最佳成绩之和 |
+|---|---:|---:|---:|
+| Pi 原生 | 2/8 | 0/8 | 2/16 |
+| lite | 2/8 | 0/8 | 2/16 |
+| full | 8/8 | 3/8 | 11/16 |
+
+### 换个更强的模型
+
+答得好不好，也要看模型自己的能力。后来我们又单独跑了一次 HARD8，让两个模型面对同样的压缩结果和同样的片段，差距相当明显：
+
+| 答题模型 | 严格判分 | 人工复核后 |
+|---|---:|---:|
+| `gpt-6-luna`（high） | 1/8 | – |
+| `gpt-6.3-astra`（max） | 5/8 | 8/8 |
+
+严格判分只看最后的数字和标准答案是否一致，Astra 有三道题因此没有通过。不过我们逐条看下来，标准答案里的内容它都找到了，多算的那几项在对话里也确实提到过，所以复核时都算作答对：
+
+- 问出价前看过几套房，标准答案是 4 套，它答了 5 套，多出来的是一月底开放日去看的一套公寓。
+- 问玩游戏一共花了多少小时，标准答案是 145 小时。它先算出了 145，又把另外提到的几次游戏时间加进去，最后给的是 155 到 160 小时，同时说明了两部分可能有重复。
+- 问过去一个月参加了几次艺术活动，标准答案是 4 次，它答了 6 次，多出来的两次在对话里提到过，只是没说具体日期。
+
+## 读这些数字时要留意
+
+题目只有 16 道，DEV8 又是开发时反复用过的，所以这些成绩只能当参考，既不等于完整的 LongMemEval 分数，也谈不上独立测试。主表用的是 0.1.0，之后的改动没有反映在里面。换强模型那一轮用的是另一批快照，每道题压缩了七次，所以里面 Luna 的成绩和主表对不上。
+
+自己重跑的话，数字不会和这里一样。摘要是现场生成的，不可能逐字相同；现在的快照脚本又让 Pi 按上下文阈值决定在哪里压缩，一道题大约压七次，而主表那一轮只压三次。另外有三道题的参考答案我们当时核对后改过：`28dc39ac` 的原答案漏算了历史里明确提到的一段游戏时长；`gpt4_731e37d7` 有一个活动的日期晚于提问时间，现在算不算它都接受；`778164c6` 的题面和对话内容对不上，改过的答案写明了认哪一个。抽题脚本写出的是数据集原样的答案，所以这三题的判分可能和表里不同，看报告时要单独核一下。
+
+## 动手跑
+
+下面的步骤按顺序执行。真实运行会花模型费用（第 6 步生成快照，第 8 步答题和判分），开跑前先告诉用户。
+
+需要 Linux（cgroup v2 加 systemd 用户服务）、Node.js 24.18.0 以上、Python 3，数据集本身要占 2.7 GB 磁盘。仓库、工作目录和 `TMPDIR` 都不要放在任何 `.cache` 目录下面，否则 runner 冻结依赖时会漏掉文件。
+
+### 1. 克隆、装依赖、建工作目录
 
 ```sh
+git clone https://github.com/shttty/compaction-recall.git
+cd compaction-recall
 npm ci --ignore-scripts
+export BENCH="$HOME/lme16-bench"
+mkdir -p "$BENCH/profile"
+```
+
+之后的命令都在仓库根目录执行。`$BENCH` 放数据、配置和结果，必须在仓库外面；换了终端记得重新 `export`。
+
+### 2. 离线自检
+
+```sh
 npm run check
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s test -p 'test_*.py'
-python3 benchmark/run.py --help
-python3 benchmark/report.py --help
+node benchmark/smoke.mjs --three-arms "$PWD" "$BENCH/smoke"
 ```
 
-真实 SDK / worker 检查使用隔离的合成 profile，并阻断网络，不调用真实模型。输出必须是尚不存在的外部目录：
+三条都不调用模型。最后一条拿合成数据把三种模式接到真实的 Pi SDK 上走一遍，`$BENCH/smoke` 事先不能存在。
+
+### 3. 下载数据集
 
 ```sh
-node benchmark/smoke.mjs \
-  --three-arms "$CANDIDATE_ROOT" "$NEW_SMOKE_OUT"
+curl -L --fail -o "$BENCH/longmemeval_m" \
+  https://huggingface.co/datasets/xiaowu0162/longmemeval/resolve/2ec2a557f339b6c0369619b1ed5793734cc87533/longmemeval_m
+echo "fb5413e3b077c62927daab794836991a2fcfa61ceacab57dc679fb02daaff2d9  $BENCH/longmemeval_m" | sha256sum -c -
 ```
 
-`CANDIDATE_ROOT` 是包含 `src/index.ts`、package 元数据及已安装锁定依赖的源码目录。检查会加载实际入口、执行真实工具，验证 0/2/3 工具集以及仅 full 模式提供的自动提示。
+链接钉在固定的 revision 上，要的是原始版本，不是 cleaned 版。
 
-## 2. 提供输入
+### 4. 抽题
 
-LME16 使用 [LongMemEval_M](https://huggingface.co/datasets/xiaowu0162/longmemeval) 的固定 DEV8 和 HARD8 子集，各 8 题；不使用完整 LongMemEval 数据集，也不重新随机抽样。来源和冻结题号见 [输入资料](../benchmark/data/release-0.1.0/INDEX.md)。公开元数据和中文题面无法重建存于仓库外的原文、参考答案或原生快照。
+```sh
+python3 benchmark/extract_lme16.py --source "$BENCH/longmemeval_m" --output "$BENCH/lme16"
+```
 
-| 调用者输入 | 用途 |
-|---|---|
-| `--config` | 一份不含凭据的模型配置，包含答题模型、两位裁判、profile 路径和可选预算。 |
-| `--data-root` | 外部题集、参考答案及其源材料。 |
-| `--snapshot-source` | 原生压缩来源，含 `manifest.json` 和逐题快照引用。英文使用其原生来源；中文可使用历史 `lme16-zh-rawfts` 中真实的 Pi 原生压缩快照，但该轮答卷来自扩展，不是无插件基线。SWE 可直接使用题集中的快照绑定。 |
-| `--output` | 新的外部结果目录，或身份完全一致的已有结果目录供恢复。 |
-| `--source-root` | 被测源码和锁定依赖所在目录；省略时使用当前仓库。 |
-| `--package-root` | 已安装的第三方 Pi package 完整目录，包括其 `node_modules`；`--arm package` 必填。 |
-| `--compression native\|package` | 仅 package arm：复用原生快照，或按冻结原生切点在源历史上调用 package 压缩钩子。 |
-| `--baseline-source` | 用于精确绑定题面 / 参考答案 / 提示词的历史答题目录；`LME16-Chinese` 必填，英文可选。不代表历史 arm 是原生。 |
+脚本先核对 SHA-256，再逐条解析，不会把整个文件读进内存，不到一分钟就结束。抽出来的内容约 80 MB，原始文件之后可以删掉。目录长这样：
 
-LME 题集保留 `data/dev8/<id>/`、`data/hard8/<id>/` 下的 `question.json`、`corpus.json`、`answer.json`、`judge.json`。各 split 的 `data/<split>/manifest.json` 在 `selected` 中按运行顺序列出题号；runner 从这里读取选题，并把该清单的哈希绑定进轮次身份，因此换题只改数据，不改代码。旧三 arm 和 `--compression native` 复用已有原生压缩；`--compression package` 使用原始时间顺序历史及冻结的任意数量、严格递增的原生切点，不会自行新增切点。至少需要一次真实原生压缩。`LME16-Chinese` 通过 `--baseline-source` 绑定历史 2026-10-06 中文提示词及参考答案，原生快照来源单独绑定。SWE 使用外部 `freeze.json`、`questions.json`、`gold.json`，将实际快照路径和哈希绑定到题目。这些题由本地 SWE-chat 会话派生，不是上游现成的问答题。
+```text
+$BENCH/lme16/data/{dev8,hard8}/manifest.json           本组题号，按运行顺序
+$BENCH/lme16/data/{dev8,hard8}/<题号>/question.json    题面和提问时间
+$BENCH/lme16/data/{dev8,hard8}/<题号>/corpus.json      历史会话
+$BENCH/lme16/data/{dev8,hard8}/<题号>/answer.json      参考答案，只给裁判
+```
 
-runner 的准备阶段根据实际源码及锁定依赖、题面及参考答案、模型配置和已有快照，生成并冻结候选与输入绑定。不要提供 `CANDIDATE`、`PINS`、`PREFLIGHT`、两份裁判配置或手工 archive / commit hash。历史中文 preflight 不能复用为原生快照证据。原冻结材料和历史指标保持原值，不得用新代码重写旧指纹或写入旧轮次。
+### 5. 写模型配置
 
-历史中文 rawfts 来源保留真实原生压缩条目及切点，历史 simulated 预检不具备该证据。这里不暗示或提供中文无插件答卷基线。`--baseline-source` 单独绑定历史 2026-10-06 `zh-full` 的提示词 / 参考答案，不得将该轮重新标记为原生答卷。
+要写两样东西：一份评测配置说明用哪些模型，一个 profile 目录放 Pi SDK 读的模型定义和密钥。下面照历史成绩用的模型写。
 
-显式源码目录提供实际被测字节。Git 提交只作来源信息，不能把未提交的运行时代码冒称为提交中的字节。准备阶段冻结副本和哈希，后续阶段核对同一身份。三种模式共享一次候选冻结和相同题面 / 参考答案 / 快照；标准答案只给裁判，不混入答题请求。
-
-## 3. 一份模型配置
-
-例如外部 `models.json`：
+`$BENCH/models.json`：
 
 ```json
 {
-  "answer": { "provider": "your-provider", "model": "your-answer-model", "effort": "high" },
+  "answer": { "provider": "openai", "model": "gpt-6-luna", "effort": "high" },
   "judges": {
-    "luna": { "provider": "your-provider", "model": "your-first-judge", "effort": "xhigh" },
-    "sol": { "provider": "your-provider", "model": "your-second-judge", "effort": "medium" }
+    "luna": { "provider": "openai", "model": "gpt-6-luna", "effort": "xhigh" },
+    "sol": { "provider": "openai", "model": "gpt-6.1-sol", "effort": "medium" }
   },
-  "profiles": {
-    "answer": "/absolute/benchmark-profile",
-    "luna": "/absolute/benchmark-profile",
-    "sol": "/absolute/benchmark-profile"
-  },
+  "profiles": { "answer": "profile", "luna": "profile", "sol": "profile" },
   "protocol": { "reserve_tokens": 16384, "overhead_tokens": 4096 },
   "system_prompt": "You are a helpful assistant."
 }
 ```
 
-所有模型、服务商和 effort 都必须显式给出。`luna` / `sol` 是两位独立裁判的角色名，不是固定模型默认值。profile 可以引用同一专用评测目录；需事先准备 SDK 可读的模型 / 凭据文件。配置仅保存路径，不复制凭据内容。SDK 校验实际模型和 effort，不选取隐式个人默认值，也不将不支持的 effort 调整为受支持的值。
+`answer` 同时负责生成压缩快照；`luna`、`sol` 只是两位裁判的代号，填什么模型都行。`profiles` 里的相对路径从这个配置文件所在的目录算起，三个可以指向同一处。
 
-通用 package 沿用相同的 `answer` / `judges` 配置，不新增独立压缩模型键；压缩使用答题模型描述符。生成的 SDK 配置保留冻结候选的 `sdk_path`，不改用第三方 package 依赖中的 SDK。即使模型描述符已存在，离线 preflight 仍阻断网络。
+`$BENCH/profile/models.json`：
 
-### 生成英文原生快照
-
-快照生成是显式的付费服务商入口，且仅生成英文 LME16 快照。请在获得授权后，使用明确的外部输入主动运行；普通准备阶段不会生成快照：
-
-```sh
-systemd-run --user --unit "$SNAPSHOT_UNIT" \
-  -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/snapshots.py --config "$CONFIG" --data-root "$DATA_ROOT" \
-    --output "$OUT" --source-root "$ROOT" --workers "$N"
+```json
+{
+  "providers": {
+    "openai": {
+      "baseUrl": "https://api.openai.com/v1",
+      "api": "openai-responses",
+      "models": [
+        { "id": "gpt-6-luna", "reasoning": true, "contextWindow": 200000, "maxTokens": 16384,
+          "thinkingLevelMap": { "xhigh": "xhigh" } },
+        { "id": "gpt-6.1-sol", "reasoning": true, "contextWindow": 200000, "maxTokens": 16384 }
+      ]
+    }
+  }
+}
 ```
 
-压缩使用 `config.answer`；其专用 profile 必须声明 `contextWindow=200000`。锁定的 SDK 1.4.0 按时间顺序读取语料投影，保留会话日期标记和原始消息 ID / 时间戳，不加入评测问题。全部切点由 SDK 原生自动阈值逻辑决定并生成真实摘要，不设固定次数或人工切点。已完成题目按哈希验证后复用，失败或未知在途请求不会隐式重放。使用独立且唯一的 service unit，workers 为 1–8，profile 与快照输出目录必须互不包含。
+`$BENCH/profile/auth.json`，写完 `chmod 600`：
 
-## 4. 准备及运行
-
-准备阶段确定性地生成并核对源码及依赖、题面及参考答案、模型配置和快照清单，不打开 profile，也不启动 SDK 或服务商：
-
-```sh
-python3 benchmark/run.py \
-  --config "$CONFIG" --data-root "$DATA_ROOT" \
-  --snapshot-source "$SNAPSHOT_SOURCE" --output "$OUT" \
-  --arm all --stage prepare
+```json
+{ "openai": { "type": "api_key", "key": "sk-..." } }
 ```
 
-随后保持输入和输出目录不变，只更改阶段。runner 会顺序执行三种模式。
+密钥得直接写进文件，因为 runner 启动子进程时会清掉环境变量，`$OPENAI_API_KEY` 这种引用读不到。换服务商就改 provider 名、`baseUrl`、`api`（比如 `openai-completions`、`anthropic-messages`）和模型 id，几个文件里的名字要对得上。另外有两条硬要求：做压缩的模型 `contextWindow` 必须写 200000，快照脚本只认这个值；用到的思考档位要在模型定义里开出来，也就是 `reasoning: true`，`xhigh` 和 `max` 还得在 `thinkingLevelMap` 里列出。
 
-`pilot` / `all` / `flow` 首先在共享资源范围中，通过实际 SDK 执行可恢复的序列化预检，停在网络发送前。预检通过后才发送答题请求。运行前也可用第 1 节的隔离三模式 smoke 检查生产接入。
-
-```sh
-systemd-run --user --scope \
-  -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py \
-    --config "$CONFIG" --data-root "$DATA_ROOT" \
-    --snapshot-source "$SNAPSHOT_SOURCE" --output "$OUT" \
-    --arm all --workers 8 --stage flow
-```
-
-| 选项 | 含义 |
-|---|---|
-| `--arm pi-native` | 无扩展、历史检索工具或自动定位提示。 |
-| `--arm pi-lite` | 生产入口，生产 mode=lite，提供 grep/expand，无自动提示。 |
-| `--arm pi-full` | 生产入口，生产 mode=full，使用产品默认设置。默认只运行 full。 |
-| `--arm all` | 在同一共享范围顺序运行旧三模式，全局最多 8 个在途会话；不包含 `package`。 |
-| `--arm package` | 加载 `--package-root` 提供的已安装 package 冻结副本；不假定包名、工具数量或存储实现。 |
-| `--stage prepare` | 冻结输入 / 候选 / package 及模型身份；不打开 profile 或调用 SDK / 服务商。 |
-| `--stage preflight` | 离线执行准备、所选 package 压缩及真实 SDK 序列化；停在答题发送和裁判运行前。 |
-| `--question-id ID` | 可重复，仅供明确授权的 `prepare` / `preflight` 离线子集；不能缩小付费固定题集。 |
-| `--stage pilot` | 运行每种模式的首题和两位 strict 裁判；首题计入题集，不另跑答卷。 |
-| `--stage all` | 复用首题，完成答题和 strict 判分。 |
-| `--stage flow` | 再对相同答案做独立的 1至10 评分并生成报告；不替代 strict 判分。 |
-
-冻结的 `benchmark/grep-only-adapter.mjs` 是历史证据，不属于当前 lite，当前 CLI 不加载它。
-
-最多 8 个会话并发，`--workers` 可选 1至8。runner 会检查资源边界。服务商实际拒绝容量请求时，runner 停止新调度，不重试该请求。字符估算仅用于诊断。有限的普通服务商重试会保留每次尝试的证据；未知在途状态禁止重放。
-
-### 通用已安装 Pi package
-
-冻结前由调用者安装运行时依赖：package 有 lockfile 时使用 `npm ci --omit=dev`，否则在解包后使用 `npm install --omit=dev`。安装可能访问网络，不属于离线 prepare / preflight；需要独立授权，或已有缓存依赖。
-
-准备阶段将完整已安装目录（含 `node_modules`）冻结到 `OUT/package`，文件字节只读。SDK 只加载 package 声明的 `pi.extensions` 和 `pi.skills`，不猜入口，也不加载个人 profile 中的环境扩展。工具动态发现，全部已注册工具描述符保留到序列化请求；答题恢复必须与冻结 preflight 证据相同。裁判不加载扩展。
-
-可重复传入 `--package-root FIRST --package-root SECOND`，按命令行顺序加载：每个目录分别冻结、哈希到 `OUT/packages/<序号>` 并记录有序身份，压缩与答题加载同一组完整工具和钩子，不做筛选。
-
-压缩和答题共享 `OUT/homes/<question-id>`，package 状态可跨恢复保留。序列化预检在 `OUT/serialization/<question-id>` 下使用私有 HOME 克隆，不改变题目的持久 HOME。压缩证据独立保存在 `OUT/compression/<question-id>/snapshot.json`，因此离线子集可以已有压缩记录但没有答卷。SDK 证据包括 `tools.json`、`sdk-registration.json`、压缩钩子 / 事件、工具执行及上下文 / 实际传输 payload 观察。
-
-`--compression native` 复用冻结原生快照；`--compression package` 恰好执行冻结数量的 package 压缩，并逐个匹配严格递增的原生源切点，始终要求零模型压缩，付费答题阶段也不例外。压缩器尝试访问服务商时明确失败，不回退到原生快照或伪造摘要；压缩需要模型的包应选用 `native`。
-
-英文一条命令离线预检，复用原生压缩。变量均指向显式外部输入；`QID_1` / `QID_2` 为已授权的冻结题号：
+### 6. 生成压缩快照（花钱）
 
 ```sh
 systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py --dataset LME16-English \
-    --config "$CONFIG" --data-root "$EN_DATA_ROOT" \
-    --snapshot-source "$EN_NATIVE_SOURCE" --package-root "$PACKAGE_ROOT" \
-    --arm package --compression native --output "$NEW_EN_OUT" \
-    --stage preflight --question-id "$QID_1" --question-id "$QID_2"
+  python3 benchmark/snapshots.py --config "$BENCH/models.json" \
+    --data-root "$BENCH/lme16" --output "$BENCH/snapshots" --workers 8
 ```
 
-中文一条命令离线预检，实际执行 package 压缩并绑定历史提示词 / 参考答案：
+脚本把每道题的历史按时间顺序一条条喂给 Pi，在哪里压缩、摘要写什么都由 Pi 原生的自动压缩决定，题面不会混进历史。一道题大约压七次，16 道题加起来是两百次左右的摘要请求，每次的输入都很长，这一步花费不小。`--workers` 是同时处理的题数（1 到 8），服务商容易限流就调低，不过要在第一次运行时定好，续跑时不能改。全部成功时最后一行是 `{"state": "complete", "completed": 16, "failures": 0}`。中途断了可以用同一条命令续跑，做完的题直接复用；但失败过的题、断在请求半路的题不会自动重发，这时要换一个新的 `--output`。
+
+### 7. 准备和预检（不花钱）
+
+```sh
+python3 benchmark/run.py --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+  --snapshot-source "$BENCH/snapshots" --output "$BENCH/run" --arm all --stage prepare
+
+systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
+  python3 benchmark/run.py --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+    --snapshot-source "$BENCH/snapshots" --output "$BENCH/run" --arm all --stage preflight
+```
+
+`prepare` 把源码、依赖、题目、配置和快照的哈希冻结下来。`preflight` 再走一步，让 Pi SDK 按三种模式各组装一次请求，在发出去之前拦住，所以模型名、思考档位或 profile 写错了会在这里暴露，密钥对不对则要到真跑时才知道。两条命令最后都打印一行各模式的状态，依次应该是 `prepared` 和 `serialization-complete`。
+
+### 8. 真跑（花钱）
 
 ```sh
 systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py --dataset LME16-Chinese \
-    --config "$CONFIG" --data-root "$ZH_DATA_ROOT" \
-    --snapshot-source "$ZH_NATIVE_SOURCE" --baseline-source "$ZH_BASELINE_SOURCE" \
-    --package-root "$PACKAGE_ROOT" --arm package --compression package \
-    --output "$NEW_ZH_OUT" --stage preflight \
-    --question-id "$QID_1" --question-id "$QID_2"
+  python3 benchmark/run.py --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+    --snapshot-source "$BENCH/snapshots" --output "$BENCH/run" --arm all --stage flow
 ```
 
-只冻结时改用 `--stage prepare`。离线子集身份不是完整付费轮次：取得明确授权后，应使用新输出目录、省略 `--question-id`，并继续显式提供完整输入绑定。下列英文、中文命令会进行 package 压缩、答题、strict 判分及独立 1至10 判分；未经对应授权均不得执行。英文示例也提供可选的精确历史基线绑定：
+三种模式依次跑。每种模式先答第一题并判分，这一题走通了才放开剩下的 15 道，严格判分全部完成后再打 1 到 10 分，一整轮是 48 份答卷和 192 次判分。想先花小钱确认整条路是通的，可以把 `flow` 换成 `pilot`，只跑每种模式的第一题，之后换回 `flow`，这一题直接复用。三种模式都是 `complete` 时退出码为 0；某个模式没跑完整，后面的就不再开始。
+
+### 9. 看报告
+
+每种模式一个目录，`$BENCH/run/pi-native`、`pi-lite`、`pi-full`，里面的 `REPORT.md` 是总表，`aggregate.json` 有逐题和分组结果。要和上面的表对照，就看两组各答对几道：
+
+```sh
+for arm in pi-native pi-lite pi-full; do
+  python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["arm"], {g: s["strict"]["luna"]["correct"] for g, s in r["subsets"].items()})' \
+    "$BENCH/run/$arm/aggregate.json"
+done
+```
+
+报告里的 failed 和 pending 是没判上，不等于答错，正确率只按判上的题算。前面说的三道改过参考答案的题要单独看一眼。报告还记了答题进程的峰值内存；需要重新生成时跑 `python3 benchmark/report.py --run "$BENCH/run/pi-full"`。
+
+### 续跑和失败
+
+同样的命令和目录可以直接续跑，做完的阶段按哈希校验后复用，不会再发请求。源码、题目、配置、快照或 `--workers` 有任何变化，或者某个请求发出去之后结果不明，runner 会拒绝续跑，这时换一个新的 `--output`，不要去删账本、改清单。服务商以超出上下文或输出上限为由拒绝请求时，runner 停止派发新题，也不重试。
+
+## 其他用法
+
+### 中文题
+
+仓库里只公开了 16 道题的中文题面，在 `benchmark/data/release-0.1.0/lme16/zh/`。中文的压缩快照，以及用来绑定提示词和参考答案的历史答卷目录都没有公开，得自己有。有的话，先把题面复制进各题目录，再指过去：
+
+```sh
+for split in dev8 hard8; do
+  for file in benchmark/data/release-0.1.0/lme16/zh/$split/*.json; do
+    cp "$file" "$BENCH/lme16/data/$split/$(basename "$file" .json)/question-zh.json"
+  done
+done
+
+systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
+  python3 benchmark/run.py --dataset LME16-Chinese --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+    --snapshot-source "$ZH_SNAPSHOTS" --baseline-source "$ZH_BASELINE" \
+    --output "$BENCH/run-zh" --arm all --stage flow
+```
+
+### 第三方 Pi package
+
+`--arm package` 用同一批题和快照评测别的 Pi 扩展。`--package-root` 指向装好依赖的包目录（解包后 `npm ci --omit=dev`，没有 lockfile 就用 `npm install --omit=dev`），包的 `package.json` 要声明 `pi.extensions`；这个参数可以重复，按给出的顺序一起加载。默认是 `--compression native`，复用原生快照；改成 `--compression package` 就由包自己的压缩钩子在同样的位置压缩，这条路不允许调用任何模型。这一路的报告除了峰值内存，还有工具调用耗时；`package` 压缩时也记压缩耗时。
 
 ```sh
 systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py --dataset LME16-English \
-    --config "$CONFIG" --data-root "$EN_DATA_ROOT" \
-    --snapshot-source "$EN_NATIVE_SOURCE" --baseline-source "$EN_BASELINE_SOURCE" \
-    --package-root "$PACKAGE_ROOT" --arm package --compression package \
-    --output "$NEW_AUTHORIZED_EN_OUT" --workers 8 --stage flow
+  python3 benchmark/run.py --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+    --snapshot-source "$BENCH/snapshots" --package-root "$PACKAGE_ROOT" \
+    --arm package --output "$BENCH/run-package" --stage preflight
 ```
+
+预检通过后把 `preflight` 换成 `flow`。只想离线试几道题，可以在预检时加 `--question-id <题号>`（可重复），这样的输出目录不能接着用于完整运行。
+
+### SWE-chat
+
+另有 8 道 SWE-chat 回忆题，是从本地的编码会话里派生的，不是上游现成的问答集，题目和快照都没有公开。手上有 `freeze.json`、`questions.json`、`gold.json` 和题目引用的快照时这样跑：
 
 ```sh
 systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py --dataset LME16-Chinese \
-    --config "$CONFIG" --data-root "$ZH_DATA_ROOT" \
-    --snapshot-source "$ZH_NATIVE_SOURCE" --baseline-source "$ZH_BASELINE_SOURCE" \
-    --package-root "$PACKAGE_ROOT" --arm package --compression package \
-    --output "$NEW_AUTHORIZED_ZH_OUT" --workers 8 --stage flow
+  python3 benchmark/run.py --dataset SWE-chat --config "$BENCH/models.json" \
+    --data-root "$SWE_DATA_ROOT" --output "$BENCH/run-swe" --arm pi-full --stage flow
 ```
-
-
-SWE 使用同一个入口和编排：
-
-```sh
-systemd-run --user --scope \
-  -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py \
-    --dataset SWE-chat --config "$CONFIG" --data-root "$SWE_DATA_ROOT" \
-    --output "$SWE_OUT" --arm pi-full --stage flow
-```
-
-## 5. 报告、失败与恢复
-
-完成的答卷和两套原始判分结果都会保存，strict 与 1至10 评分相互独立。错误、缺失答案和判分失败不等于答错或 0 分。人工复核单独列出，不覆盖机器判分；历史峰值不能冒称当前轮次结果。
-
-`completed` 只包含答题成功且两份 strict 判分成功的题；独立的 1至10 阶段同样要求两位裁判的结果均成功。全部所选题完成才是 `complete`；部分成功为 `partial`，没有成功完成的题为 `failed`。这些失败终态令 CLI 非零退出。`flow` 遇到答题 / strict 判分失败时只保存报告，不继续发出 1至10 请求；1至10 评分失败时，总报告显示该阶段的失败终态，并单列 `answerStrictState`。
-
-每位裁判及子集报告都明确列出 `selected / scored / failed / pending`。正确率和均分只使用已评分记录；例如，`selected=16, scored=1, failed=15` 的 `1/1` 不代表 16 题满分。
-
-使用 `--arm all` 时，各模式结果位于输出目录下的对应模式目录；单模式使用指定输出目录。`manifest.json` 保存冻结身份与终态；结果、尝试和会话按内容哈希绑定，报告只读取已有产物。单独生成离线报告：
-
-```sh
-python3 benchmark/report.py --run "$ARM_OUT"
-```
-
-Package 沿用相同单 arm 布局。`aggregate.json` / `REPORT.md` 从逐题 `compression/<question-id>/snapshot.json` 读取压缩秒数及 `contextBefore.estimatedTokens` / `contextAfter.estimatedTokens`，从答题尝试的 `tool-execution.jsonl` 读取工具毫秒耗时，从 `process-memory.json` 读取观察到的峰值 RSS。汇总显示中位数 / 最大值 / 记录数，并逐压缩阶段、逐工具汇总；缺失项标为 `未记录`，不当作零。token 估算不是服务商实际 usage。全部已记录答题尝试参与计时；只有 preflight 的轮次也能报告压缩，答题及裁判保持 pending。报告不依赖某个 package 的数据库字段，也不编造缺失基线指标。
-
-恢复时使用同一入口、相同配置、题面、源码、快照和输出目录。已完成阶段会复用，不重复调用模型。身份改变、未知在途标记、完成证据缺失或遭篡改时，会拒绝恢复。不要删除账本或修改旧清单以强制重放；输入或代码更改后，应建立新轮次。
-
-复用任何答题 / 裁判结果，必须有身份匹配、`state=complete` 且结果哈希匹配的完成凭证，会话哈希也必须保持不变。凭证丢失、在途状态、身份或哈希漂移都会明确阻止恢复。结果文件的存在不会隐式触发服务商请求重放。
-
-容量拒绝会保留 `capacity-blocked` 及已完成 / 失败 / 未开始阶段的证据；缺少判分的未完成结果不会计入 completed。在同目录重新进入该终态时，只校验证据并重写报告，不重发已完成或容量被拒的请求，也不启动新的服务商请求。新调用需要另建轮次；不要删除凭证或覆盖旧产物。
-
-已验收的当前版本三种模式的非正文指标见 `benchmark/data/lme16-current-three-arms-20261006.json`。
-
-原题 / 参考答案 / 答案 / 裁判理由 / 摘录 / 会话 / 实际传输数据保留在外部私有目录；公开内容仅包含必要指标与来源哈希。历史资料的代码路径、CLI 命令和指标仍绑定记录时的提交，不是当前可执行入口。文件或配置迁移不会重新标记历史结果，也不会重放历史运行。
-
-## 6. 性能与计时
-
-开启计时见 [配置与行为参考](PLUGIN.zh-CN.md)。使用相同语料、分支、查询和环境，比较无插件、冷索引和热索引；模型答题正确率不是性能指标。保留实际索引等待、worker 构建 / 查询、上下文与工具调用阶段。旧 JS 索引 / 原型策略的平行模拟评测框架已停止维护。
-
-阶段耗时可能嵌套，不能加总父子阶段。RSS 包含进程和原生内存，不能当作插件净开销，也不能把主进程和 worker 的 RSS 相加。答题总耗时不等于服务商 TTFT。token 统计区分输入、输出和缓存；未知指标保持未知。

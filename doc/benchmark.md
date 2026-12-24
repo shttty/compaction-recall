@@ -1,231 +1,254 @@
-# How to run the benchmark
+# Benchmark guide
 
 [English](benchmark.md) | [简体中文](benchmark.zh-CN.md)
 
 [Project overview](../README.md) | [Configuration and behavior reference](PLUGIN.md)
 
-Use `benchmark/run.py` to compare Pi native / lite / full and explicit third-party Pi packages on fixed `LME16-English` / `LME16-Chinese` questions, and to run recall questions derived from SWE-chat. `runner/` prepares, schedules, and persists runs; `judging/` defines and executes scoring; `sdk/` runs the actual Pi SDK and observes evidence. The benchmark ships with the source, not in the npm package.
+The first half of this guide is for readers: what the benchmark measures, where the 16 questions come from, how answers are judged and how we did. The second half is a single path from cloning the repository to reading the report, with commands you can paste as they are, so you can hand the whole document to an AI agent and let it follow along. The code lives in `benchmark/` in the repository and is not part of the npm package.
 
-Offline checks and `--stage prepare` / `--stage preflight` do not authorize paid work. Real answers and scoring require separate authorization and incur model fees. Package compression in this runner is always zero-model. The examples below are usage instructions, not authorization to call a model or network service; maintenance authorization alone does not authorize a benchmark run.
+## What it measures
 
-## 1. Environment and offline checks
+The question is whether a model can still recover details once a long conversation has been compacted. The same answer model gets each question three times over the same compacted session, and the only thing that changes is the extension. With Pi native there is none, so the model sees only the summary and the recent messages that survived compaction. `lite` adds `history_grep` and `history_expand`, which the model has to use on its own to dig into the original text. `full` is the default mode: besides all three tools, history excerpts are attached automatically. Reference answers go to the judges only, never to the answer model.
 
-Node.js >=24.18.0, Python 3, and the project's locked dependencies are required. Real runs require Linux cgroup v2, systemd user services, and one shared execution scope with 14 GiB of memory and zero swap.
+## The 16 questions
+
+They come from the M version of [LongMemEval](https://huggingface.co/datasets/xiaowu0162/longmemeval). Behind each question are about five hundred past sessions, roughly five thousand messages or well over a million tokens, far more than fits in one context window, so compaction is unavoidable. Running the whole dataset would cost too much, so we fixed 16 questions and split them into two sets.
+
+DEV8 is the set we kept using while building the extension. Six of its questions ask for a detail mentioned in one session; the other two are about time, one asking which of two devices was set up first and the other how many months ago a booking was made. HARD8 was picked by a rule called `hard8-turn-label-v2`: candidates were scored from the dataset's evidence labels and question types, and from the top of that list we required the evidence to be spread over at least two parts of the history that were bound to be compacted, with none of it among the recent messages that are kept. Seven of the eight that came out need information gathered from several sessions, and the eighth is about working out time spans. The IDs and their grouping are recorded in [`manifest.json`](../benchmark/data/release-0.1.0/manifest.json), which the extraction script reads directly. Sources and licenses are described [next to it](../benchmark/data/release-0.1.0/INDEX.md) (in Chinese).
+
+## How answers are judged
+
+Two judge models grade every answer; our recorded runs used `gpt-6-luna` (xhigh) and `gpt-6.1-sol` (medium). Strict judging accepts only the one final answer the response clearly commits to. Counts have to be exact, required lists must be complete with nothing extra, and offering several alternatives without choosing, or admitting to a guess, counts as wrong. A separate 1–10 grade leaves room for partial credit and doesn't affect the strict one. All numbers in the tables below are strict correct counts, and the two judges agreed on those counts for the main table.
+
+## Results
+
+This is one run answered by `gpt-6-luna` (high), which also wrote the compaction summaries, with three compactions at fixed points in every question. Per-question metrics for it, without question or answer text, are in [`lme16-current-three-arms-20261006.json`](../benchmark/data/lme16-current-three-arms-20261006.json).
+
+| Mode | DEV8 | HARD8 | Total |
+|---|---:|---:|---:|
+| Pi native | 0/8 | 0/8 | 0/16 |
+| lite | 2/8 | 0/8 | 2/16 |
+| full (default) | 7/8 | 3/8 | 10/16 |
+
+### Best results
+
+We ran the same model more than once. This table takes the best score for each set, so the totals don't come from any single run:
+
+| Mode | DEV8 | HARD8 | Total (best per set) |
+|---|---:|---:|---:|
+| Pi native | 2/8 | 0/8 | 2/16 |
+| lite | 2/8 | 0/8 | 2/16 |
+| full | 8/8 | 3/8 | 11/16 |
+
+### With a stronger model
+
+How well this works also depends on the model. We later ran HARD8 again with two models, giving both the same compacted sessions and the same excerpts, and the gap was large:
+
+| Answer model | Strict | After manual review |
+|---|---:|---:|
+| `gpt-6-luna` (high) | 1/8 | – |
+| `gpt-6.3-astra` (max) | 5/8 | 8/8 |
+
+Strict scoring only checks whether the final number matches the reference answer, and Astra missed three questions that way. When we read those answers, however, it had found everything the reference counts, and the extra items it added really were mentioned in the conversation, so we accepted all three:
+
+- Asked how many properties were viewed before making an offer, it said 5 instead of 4. The extra one was a condo seen at an open house in late January.
+- Asked for the total hours spent playing games, it worked out the expected 145 first, then added some sessions mentioned elsewhere and ended up at 155 to 160, while noting that the two might overlap.
+- Asked how many art events were attended in the past month, it said 6 instead of 4. The other two were mentioned in the conversation, just without exact dates.
+
+## Before you read too much into the numbers
+
+Sixteen questions is a small sample, and DEV8 was used over and over during development, so treat these results as a rough indication. They are neither a full LongMemEval score nor an independent test. The main table was measured on version 0.1.0 and doesn't reflect later changes. The stronger-model run used a different set of compacted sessions, with seven compactions per question, which is why Luna's score there doesn't line up with the main table.
+
+A run of your own won't reproduce these figures exactly. Summaries are generated afresh and will never match word for word, and the current snapshot script lets Pi decide where to compact from its context threshold, about seven times per question, whereas the main table's run compacted three times. We also corrected three reference answers after checking them: the original for `28dc39ac` left out some playing time that the history states outright; `gpt4_731e37d7` involves an event dated after the question, so both counting and not counting it are accepted; and the wording of `778164c6` doesn't quite match the conversation, so the corrected reference spells out which answer counts. The extraction script writes the dataset's original answers, which means these three may be judged differently from the tables, so check them separately when you read the report.
+
+## Running it
+
+Follow the steps in order. Real runs cost money in model fees (step 6, building snapshots, and step 8, answering and judging), so tell the user before starting them.
+
+You need Linux with cgroup v2 and systemd user services, Node.js 24.18.0 or later, Python 3 and 2.7 GB of disk for the dataset. Don't put the repository, the work directory or `TMPDIR` anywhere under a `.cache` directory, or the runner will leave files out when it freezes dependencies.
+
+### 1. Clone, install, create a work directory
 
 ```sh
+git clone https://github.com/shttty/compaction-recall.git
+cd compaction-recall
 npm ci --ignore-scripts
+export BENCH="$HOME/lme16-bench"
+mkdir -p "$BENCH/profile"
+```
+
+Run everything else from the repository root. `$BENCH` holds data, configuration and results and has to be outside the repository; export it again if you open a new shell.
+
+### 2. Offline self-check
+
+```sh
 npm run check
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s test -p 'test_*.py'
-python3 benchmark/run.py --help
-python3 benchmark/report.py --help
+node benchmark/smoke.mjs --three-arms "$PWD" "$BENCH/smoke"
 ```
 
-The real SDK / worker check uses an isolated synthetic profile and blocks network access without calling real models. Its output must be a nonexistent external directory:
+None of these calls a model. The last one wires all three modes into the real Pi SDK using synthetic data; `$BENCH/smoke` must not exist yet.
+
+### 3. Download the dataset
 
 ```sh
-node benchmark/smoke.mjs \
-  --three-arms "$CANDIDATE_ROOT" "$NEW_SMOKE_OUT"
+curl -L --fail -o "$BENCH/longmemeval_m" \
+  https://huggingface.co/datasets/xiaowu0162/longmemeval/resolve/2ec2a557f339b6c0369619b1ed5793734cc87533/longmemeval_m
+echo "fb5413e3b077c62927daab794836991a2fcfa61ceacab57dc679fb02daaff2d9  $BENCH/longmemeval_m" | sha256sum -c -
 ```
 
-`CANDIDATE_ROOT` is a source directory containing `src/index.ts`, package metadata, and installed locked dependencies. The check loads the actual entry point and executes real tools to verify the 0/2/3 tool sets and automatic hints only in full mode.
+The URL is pinned to one revision. This is the original release, not the cleaned one.
 
-## 2. Supply inputs
+### 4. Extract the questions
 
-LME16 uses the fixed DEV8 and HARD8 subsets of [LongMemEval_M](https://huggingface.co/datasets/xiaowu0162/longmemeval), with eight questions each; it is neither the full LongMemEval dataset nor a new random sample. See [input materials](../benchmark/data/release-0.1.0/INDEX.md) for provenance and frozen question IDs. Public metadata and Chinese question text cannot reconstruct the original text, references, or native snapshots stored outside the repository.
+```sh
+python3 benchmark/extract_lme16.py --source "$BENCH/longmemeval_m" --output "$BENCH/lme16"
+```
 
-| Caller input | Purpose |
-|---|---|
-| `--config` | One model configuration without credentials, containing the answer model, two judges, profile paths, and an optional budget. |
-| `--data-root` | External question sets, reference answers, and their source materials. |
-| `--snapshot-source` | Native-compression source with `manifest.json` and per-question snapshot references. English uses its native source; Chinese can use the genuine Pi native compression snapshots in historical `lme16-zh-rawfts`, whose answers were produced with an extension, not a no-plugin baseline. SWE can bind snapshots directly in its question set. |
-| `--output` | A new external result directory, or an existing result directory with exactly matching identity for recovery. |
-| `--source-root` | The directory containing the source under test and its locked dependencies; defaults to the current repository when omitted. |
-| `--package-root` | An already installed third-party Pi package tree, including its `node_modules`; required with `--arm package`. |
-| `--compression native\|package` | Package arm only: reuse native snapshots, or run the package's compression hooks over the source history at the frozen native cuts. |
-| `--baseline-source` | Historical answer-run directory for exact prompt / reference binding; required for `LME16-Chinese`, optional for English. It is not a claim that the historical arm was native. |
+The script checks the SHA-256 first and then parses one record at a time, never loading the whole file, and finishes within a minute. The result takes about 80 MB, after which you can delete the download. It looks like this:
 
-The LME question set retains `question.json`, `corpus.json`, `answer.json`, and `judge.json` under `data/dev8/<id>/` and `data/hard8/<id>/`. Each split's `data/<split>/manifest.json` lists its question IDs in run order under `selected`; the runner reads the selection there and binds the manifest hash into the run identity, so changing questions means editing data, not code. Legacy arms and `--compression native` reuse existing native compaction. `--compression package` uses the original chronological history and the frozen number of strictly increasing native cuts; it does not invent cuts. At least one genuine native compaction is required. `LME16-Chinese` binds the historical 2026-10-06 Chinese prompts and references through `--baseline-source` while native snapshot provenance remains separate. SWE uses external `freeze.json`, `questions.json`, and `gold.json`, with actual snapshot paths and hashes bound to its questions. These questions are derived from local SWE-chat sessions, not ready-made upstream QA.
+```text
+$BENCH/lme16/data/{dev8,hard8}/manifest.json        question IDs of the set, in run order
+$BENCH/lme16/data/{dev8,hard8}/<id>/question.json   question and the date it is asked
+$BENCH/lme16/data/{dev8,hard8}/<id>/corpus.json     past sessions
+$BENCH/lme16/data/{dev8,hard8}/<id>/answer.json     reference answer, for judges only
+```
 
-The runner's preparation stage generates and freezes candidate and input bindings from the actual source and locked dependencies, questions and references, model configuration, and existing snapshots. Do not supply `CANDIDATE`, `PINS`, `PREFLIGHT`, two judge configurations, or manual archive / commit hashes. Historical Chinese preflight is not reused as native snapshot evidence. Original frozen materials and historical metrics retain their original values; new code must not rewrite old fingerprints or write into an old run.
+### 5. Write the model configuration
 
-The Chinese historical rawfts source has real native compaction entries and cuts; historical simulated preflight does not. No Chinese no-plugin answer baseline is implied or supplied. `--baseline-source` separately binds the historical 2026-10-06 `zh-full` prompts / references; it must not relabel that run as native answers.
+There are two things to write: a benchmark configuration naming the models, and a profile directory with the model definitions and key that the Pi SDK reads. The example uses the models of our recorded runs.
 
-An explicit source directory supplies the actual bytes under test. A Git commit is provenance only; uncommitted runtime code must not be presented as bytes from that commit. Preparation freezes a copy and hashes, and subsequent stages verify the same identity. All three modes share one candidate freeze and the same questions / references / snapshots; gold answers go only to judges and are not mixed into answer requests.
-
-## 3. One model configuration
-
-For example, an external `models.json`:
+`$BENCH/models.json`:
 
 ```json
 {
-  "answer": { "provider": "your-provider", "model": "your-answer-model", "effort": "high" },
+  "answer": { "provider": "openai", "model": "gpt-6-luna", "effort": "high" },
   "judges": {
-    "luna": { "provider": "your-provider", "model": "your-first-judge", "effort": "xhigh" },
-    "sol": { "provider": "your-provider", "model": "your-second-judge", "effort": "medium" }
+    "luna": { "provider": "openai", "model": "gpt-6-luna", "effort": "xhigh" },
+    "sol": { "provider": "openai", "model": "gpt-6.1-sol", "effort": "medium" }
   },
-  "profiles": {
-    "answer": "/absolute/benchmark-profile",
-    "luna": "/absolute/benchmark-profile",
-    "sol": "/absolute/benchmark-profile"
-  },
+  "profiles": { "answer": "profile", "luna": "profile", "sol": "profile" },
   "protocol": { "reserve_tokens": 16384, "overhead_tokens": 4096 },
   "system_prompt": "You are a helpful assistant."
 }
 ```
 
-All models, providers, and effort settings must be explicit. `luna` / `sol` are role names for two independent judges, not fixed model defaults. Profiles may point to the same dedicated evaluation directory; prepare model / credential files readable by the SDK in advance. The configuration stores only paths, not copies of credentials. The SDK validates the actual model / effort, does not select implicit personal defaults, and does not clamp unsupported effort settings.
+The `answer` model also writes the compaction summaries. `luna` and `sol` are just the names of the two judge slots and can hold any model. Relative `profiles` paths start from the directory of this file, and all three may point to the same place.
 
-Generic package runs keep this same `answer` / `judges` configuration; there is no separate compression-model key. Compression uses the answer-model descriptor. The generated SDK configuration retains `sdk_path` from the frozen candidate, not from the third-party package's dependencies. Offline preflight blocks network access even when those descriptors are present.
+`$BENCH/profile/models.json`:
 
-### Generating native English snapshots
-
-Snapshot generation is an explicit paid provider entry point and generates English LME16 only. Run it deliberately with authorized external inputs; normal preparation does not generate snapshots:
-
-```sh
-systemd-run --user --unit "$SNAPSHOT_UNIT" \
-  -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/snapshots.py --config "$CONFIG" --data-root "$DATA_ROOT" \
-    --output "$OUT" --source-root "$ROOT" --workers "$N"
+```json
+{
+  "providers": {
+    "openai": {
+      "baseUrl": "https://api.openai.com/v1",
+      "api": "openai-responses",
+      "models": [
+        { "id": "gpt-6-luna", "reasoning": true, "contextWindow": 200000, "maxTokens": 16384,
+          "thinkingLevelMap": { "xhigh": "xhigh" } },
+        { "id": "gpt-6.1-sol", "reasoning": true, "contextWindow": 200000, "maxTokens": 16384 }
+      ]
+    }
+  }
+}
 ```
 
-Compaction uses `config.answer`; its dedicated profile must declare `contextWindow=200000`. The locked SDK 1.4.0 receives the chronological corpus projection, including session-date markers and original message IDs/timestamps, without the evaluation question. Its native automatic threshold logic chooses every cut and generates real summaries; no fixed count or manual cuts are used. Completed questions are hash-verified and reused; failed or unknown in-flight requests are never implicitly replayed. Choose a unique service unit and 1–8 workers; keep the profile disjoint from the snapshot output.
+`$BENCH/profile/auth.json`, followed by `chmod 600`:
 
-## 4. Preparation and execution
-
-Preparation deterministically generates and checks manifests for source and dependencies, questions and references, model configuration, and snapshots. It does not open profiles or start the SDK or a provider:
-
-```sh
-python3 benchmark/run.py \
-  --config "$CONFIG" --data-root "$DATA_ROOT" \
-  --snapshot-source "$SNAPSHOT_SOURCE" --output "$OUT" \
-  --arm all --stage prepare
+```json
+{ "openai": { "type": "api_key", "key": "sk-..." } }
 ```
 
-Keep the same inputs and output directory and change only the stage. The runner executes the three modes sequentially.
+The key has to be written into the file itself, because the runner clears the environment of its subprocesses and a reference such as `$OPENAI_API_KEY` resolves to nothing. For another provider, change the provider name, `baseUrl`, `api` (for example `openai-completions` or `anthropic-messages`) and model IDs, keeping the names consistent across the files. Two requirements are strict: the compaction model must declare `contextWindow` as 200000, the only value the snapshot script accepts, and every thinking level you use must be enabled in the model definition, which means `reasoning: true`, plus an entry in `thinkingLevelMap` for `xhigh` and `max`.
 
-`pilot` / `all` / `flow` first run a recoverable serialization preflight through the actual SDK within the shared resource scope, stopping before network transmission. Answer requests are sent only after it passes. The isolated three-arm smoke check in section 1 can also verify production wiring beforehand.
-
-```sh
-systemd-run --user --scope \
-  -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py \
-    --config "$CONFIG" --data-root "$DATA_ROOT" \
-    --snapshot-source "$SNAPSHOT_SOURCE" --output "$OUT" \
-    --arm all --workers 8 --stage flow
-```
-
-| Option | Meaning |
-|---|---|
-| `--arm pi-native` | No extension, history-retrieval tools, or automatic locators. |
-| `--arm pi-lite` | The production entry point with production mode=lite, grep/expand, and no automatic hints. |
-| `--arm pi-full` | The production entry point with production mode=full and product defaults. Only full runs by default. |
-| `--arm all` | Runs only the three legacy modes sequentially in one shared scope, with at most eight in-flight sessions globally. It never includes `package`. |
-| `--arm package` | Loads a frozen installed package supplied by `--package-root`; no package name, tool count, or storage implementation is assumed. |
-| `--stage prepare` | Freezes input / candidate / package and model identities; does not open profiles or call the SDK / provider. |
-| `--stage preflight` | Offline prepare, package compression when selected, and real SDK serialization; stops before sending an answer or running a judge. |
-| `--question-id ID` | Repeatable, for explicitly authorized offline subsets with `prepare` / `preflight` only; does not reduce the fixed paid question set. |
-| `--stage pilot` | The first question in each arm and two strict judges; that question counts toward the question set, without a separate answer run. |
-| `--stage all` | Reuses the first question and completes answers and strict scoring. |
-| `--stage flow` | Also performs independent 1 to 10 scoring and reporting on the same answers; does not replace strict scoring. |
-
-The frozen `benchmark/grep-only-adapter.mjs` is historical evidence, not current lite; the current CLI does not load it.
-
-At most eight sessions may run concurrently; `--workers` accepts 1 to 8. The runner checks resource boundaries. On an actual provider capacity rejection, it stops new scheduling and does not retry that rejection. Character estimates are diagnostic only. Bounded ordinary provider retries retain evidence for each attempt; unknown in-flight state prevents replay.
-
-### Generic installed Pi packages
-
-Supply installed runtime dependencies before freezing: use `npm ci --omit=dev` when the package has a lockfile, otherwise `npm install --omit=dev` after unpacking. Installation can access the network and is separate from offline prepare / preflight; it requires its own authorization or already cached dependencies.
-
-Preparation freezes the entire installed tree, including `node_modules`, under `OUT/package`, with read-only file bytes. The SDK loads only the package's declared `pi.extensions` and `pi.skills`, not guessed entry points or an ambient user profile. Registered tools are discovered dynamically; every registered descriptor is preserved in serialization, and answer resume must match frozen preflight evidence. Judges run without extensions.
-
-Repeat `--package-root FIRST --package-root SECOND` to load both in command-line order: each tree is independently frozen and hashed under `OUT/packages/<index>`, the ordered identities are recorded, and compression / answer load the same complete tool and hook set without filtering.
-
-Compression and answer share `OUT/homes/<question-id>` so package state survives resume. Serialization preflight uses a private clone under `OUT/serialization/<question-id>` and cannot mutate the question's persistent HOME. Compression evidence is saved independently in `OUT/compression/<question-id>/snapshot.json`, so an offline subset can have recorded compactions without any answers. SDK evidence includes `tools.json`, `sdk-registration.json`, compaction hooks / events, tool executions, and context / wire payload observations.
-
-`--compression native` reuses frozen native snapshots. `--compression package` runs exactly the frozen number of package compactions, matching each strictly increasing native source cut, and always requires zero-model compression, including paid answer stages: a package that tries to contact a provider fails explicitly, with no native or fake-summary fallback. Use `native` for packages whose compression needs a model.
-
-One-command English offline preflight, reusing native compression (all variables name explicit external inputs; `QID_1` / `QID_2` are authorized frozen question IDs):
+### 6. Build compaction snapshots (costs money)
 
 ```sh
 systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py --dataset LME16-English \
-    --config "$CONFIG" --data-root "$EN_DATA_ROOT" \
-    --snapshot-source "$EN_NATIVE_SOURCE" --package-root "$PACKAGE_ROOT" \
-    --arm package --compression native --output "$NEW_EN_OUT" \
-    --stage preflight --question-id "$QID_1" --question-id "$QID_2"
+  python3 benchmark/snapshots.py --config "$BENCH/models.json" \
+    --data-root "$BENCH/lme16" --output "$BENCH/snapshots" --workers 8
 ```
 
-One-command Chinese offline preflight, exercising package compression and binding historical prompts / references:
+The script feeds each question's history to Pi one message at a time, in chronological order. Pi's own automatic compaction decides where to cut and what the summary says, and the question itself never enters the history. That is about seven compactions per question, or roughly two hundred summary requests with very long inputs across the 16, so this step isn't cheap. `--workers` sets how many questions run at once (1 to 8). Lower it if your provider tends to rate limit, but decide before the first run, because it can't change on resume. When everything succeeds, the last line is `{"state": "complete", "completed": 16, "failures": 0}`. If the run is interrupted, the same command resumes it and reuses finished questions. Questions that failed, or were cut off in the middle of a request, are not sent again automatically; for those, start over with a new `--output`.
+
+### 7. Prepare and preflight (free)
+
+```sh
+python3 benchmark/run.py --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+  --snapshot-source "$BENCH/snapshots" --output "$BENCH/run" --arm all --stage prepare
+
+systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
+  python3 benchmark/run.py --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+    --snapshot-source "$BENCH/snapshots" --output "$BENCH/run" --arm all --stage preflight
+```
+
+`prepare` freezes hashes of the source, dependencies, questions, configuration and snapshots. `preflight` goes one step further and has the Pi SDK assemble a request for each mode, stopping it before it is sent, so a wrong model name, thinking level or profile shows up here; a wrong key only shows up in a real run. Each command ends with one line giving the state of every mode, `prepared` and then `serialization-complete`.
+
+### 8. Run it (costs money)
 
 ```sh
 systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py --dataset LME16-Chinese \
-    --config "$CONFIG" --data-root "$ZH_DATA_ROOT" \
-    --snapshot-source "$ZH_NATIVE_SOURCE" --baseline-source "$ZH_BASELINE_SOURCE" \
-    --package-root "$PACKAGE_ROOT" --arm package --compression package \
-    --output "$NEW_ZH_OUT" --stage preflight \
-    --question-id "$QID_1" --question-id "$QID_2"
+  python3 benchmark/run.py --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+    --snapshot-source "$BENCH/snapshots" --output "$BENCH/run" --arm all --stage flow
 ```
 
-Use `--stage prepare` instead for freezing alone. Offline subset identity is not a full paid run: after explicit authorization, use a new output directory, omit `--question-id`, and keep all other full-run bindings explicit. The following English and Chinese commands perform package compression, answers, strict judging, and independent 1–10 judging; neither may be executed without that authorization. English includes optional exact baseline binding:
+The modes run one after another. Each answers and judges its first question, goes on to the other fifteen only if that worked, and adds the 1–10 grades once all strict judging is done, for 48 answers and 192 judgments in total. To check the whole path cheaply first, replace `flow` with `pilot`, which runs only the first question of each mode, then switch back to `flow` and that question is reused. The exit code is 0 when all three modes are `complete`; if one falls short, the following ones don't start.
+
+### 9. Read the report
+
+Each mode has its own directory, `$BENCH/run/pi-native`, `pi-lite` and `pi-full`, where `REPORT.md` is the overview and `aggregate.json` holds per-question and per-set results. To compare with the tables above, look at how many each set got right:
+
+```sh
+for arm in pi-native pi-lite pi-full; do
+  python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["arm"], {g: s["strict"]["luna"]["correct"] for g, s in r["subsets"].items()})' \
+    "$BENCH/run/$arm/aggregate.json"
+done
+```
+
+`failed` and `pending` in the report mean that no grade was obtained, which is not the same as a wrong answer, and accuracy counts graded questions only. Look at the three corrected questions separately. The report also records the peak memory of answer processes, and `python3 benchmark/report.py --run "$BENCH/run/pi-full"` rebuilds it.
+
+### Resuming and failures
+
+The same command on the same directory resumes a run; finished phases are verified by hash and reused without new requests. The runner refuses if the source, questions, configuration, snapshots or `--workers` changed, or if a request went out and its outcome is unknown. In that case use a new `--output` rather than deleting ledgers or editing manifests. When a provider rejects a request for exceeding the context or output limit, the runner stops starting new questions and doesn't retry.
+
+## Other uses
+
+### Chinese questions
+
+Only the Chinese wording of the 16 questions is public, in `benchmark/data/release-0.1.0/lme16/zh/`. The Chinese compaction snapshots and the earlier answer run that binds prompts and references are not, so you need your own. With those in hand, copy the questions into place and point the runner at them:
+
+```sh
+for split in dev8 hard8; do
+  for file in benchmark/data/release-0.1.0/lme16/zh/$split/*.json; do
+    cp "$file" "$BENCH/lme16/data/$split/$(basename "$file" .json)/question-zh.json"
+  done
+done
+
+systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
+  python3 benchmark/run.py --dataset LME16-Chinese --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+    --snapshot-source "$ZH_SNAPSHOTS" --baseline-source "$ZH_BASELINE" \
+    --output "$BENCH/run-zh" --arm all --stage flow
+```
+
+### Third-party Pi packages
+
+`--arm package` evaluates another Pi extension on the same questions and snapshots. Point `--package-root` at the package directory with its dependencies installed (`npm ci --omit=dev` after unpacking, or `npm install --omit=dev` if there is no lockfile); its `package.json` must declare `pi.extensions`, and repeating the option loads several packages in that order. The default, `--compression native`, reuses the native snapshots. With `--compression package` the package's own compaction hooks compact at the same points instead, and they are not allowed to call any model. Reports for this arm include tool call times as well as peak memory, plus compaction times under `--compression package`.
 
 ```sh
 systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py --dataset LME16-English \
-    --config "$CONFIG" --data-root "$EN_DATA_ROOT" \
-    --snapshot-source "$EN_NATIVE_SOURCE" --baseline-source "$EN_BASELINE_SOURCE" \
-    --package-root "$PACKAGE_ROOT" --arm package --compression package \
-    --output "$NEW_AUTHORIZED_EN_OUT" --workers 8 --stage flow
+  python3 benchmark/run.py --config "$BENCH/models.json" --data-root "$BENCH/lme16" \
+    --snapshot-source "$BENCH/snapshots" --package-root "$PACKAGE_ROOT" \
+    --arm package --output "$BENCH/run-package" --stage preflight
 ```
+
+Once preflight passes, change `preflight` to `flow`. To try just a few questions offline, add `--question-id <id>` (repeatable) to the preflight; an output directory made that way can't be reused for a full run.
+
+### SWE-chat
+
+There are also eight SWE-chat recall questions. We derived them from local coding sessions, so they are not an upstream QA set, and neither questions nor snapshots are published. If you have `freeze.json`, `questions.json`, `gold.json` and the snapshots the questions point to:
 
 ```sh
 systemd-run --user --scope -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py --dataset LME16-Chinese \
-    --config "$CONFIG" --data-root "$ZH_DATA_ROOT" \
-    --snapshot-source "$ZH_NATIVE_SOURCE" --baseline-source "$ZH_BASELINE_SOURCE" \
-    --package-root "$PACKAGE_ROOT" --arm package --compression package \
-    --output "$NEW_AUTHORIZED_ZH_OUT" --workers 8 --stage flow
+  python3 benchmark/run.py --dataset SWE-chat --config "$BENCH/models.json" \
+    --data-root "$SWE_DATA_ROOT" --output "$BENCH/run-swe" --arm pi-full --stage flow
 ```
-
-
-SWE uses the same entry point and orchestration:
-
-```sh
-systemd-run --user --scope \
-  -p MemoryMax=14G -p MemorySwapMax=0 \
-  python3 benchmark/run.py \
-    --dataset SWE-chat --config "$CONFIG" --data-root "$SWE_DATA_ROOT" \
-    --output "$SWE_OUT" --arm pi-full --stage flow
-```
-
-## 5. Reports, failures, and recovery
-
-Completed answers and both sets of raw scoring results are persisted; strict and 1 to 10 scoring are independent. Errors, missing answers, and scoring failures are not wrong answers or zero scores. Manual review is listed separately and does not overwrite machine scoring; historical peaks must not be presented as results of the current run.
-
-`completed` includes only questions with a successful answer and two successful strict judgments. The independent 1 to 10 stage likewise requires successful results from both judges. The state is `complete` only when all selected questions are complete; some successful questions yield `partial`, and no successfully completed questions yield `failed`. These failure terminal states make the CLI exit nonzero. If answers / strict scoring fail, `flow` only saves a report and does not proceed to 1 to 10 requests. If 1 to 10 scoring fails, the overall report shows that stage's failure terminal state and lists `answerStrictState` separately.
-
-Each judge and subset report explicitly states `selected / scored / failed / pending`. Accuracy and mean scores use only scored records; for example, `1/1` with `selected=16, scored=1, failed=15` does not mean a perfect score across 16 questions.
-
-With `--arm all`, each arm's results are in its corresponding arm directory under the output directory; a single arm uses the specified output directly. `manifest.json` stores frozen identity and terminal state. Results, attempts, and sessions are bound by content hashes, and reports read only existing artifacts. To generate an offline report separately:
-
-```sh
-python3 benchmark/report.py --run "$ARM_OUT"
-```
-
-Package runs use the same single-arm layout. `aggregate.json` / `REPORT.md` include compaction seconds and `contextBefore.estimatedTokens` / `contextAfter.estimatedTokens` from each `compression/<question-id>/snapshot.json`, tool milliseconds from answer-attempt `tool-execution.jsonl`, and observed peak RSS from `process-memory.json`. Summaries show median / max / count, including per compression stage and tool; absent observations render as `未记录`, never zero. Estimates are not provider token usage. All recorded answer attempts contribute timings; a preflight-only run can report compression with pending answers and judges. Reports do not assume a package-specific database or invent missing baseline measurements.
-
-Recovery uses the same entry point, configuration, questions, source, snapshots, and output directory. Completed stages are reused without repeating model calls. Changed identity, unknown in-flight markers, or missing or tampered completion evidence cause recovery to be refused. Do not delete the ledger or modify an old manifest to force replay; start a new run when inputs or code change.
-
-Reusing any answer / judge result requires a completion receipt with matching identity, `state=complete`, and result hash, along with an unchanged session hash. Missing receipts, inflight state, or identity / hash drift explicitly prevent recovery. The presence of a result file does not implicitly trigger provider replay.
-
-A capacity rejection preserves `capacity-blocked` and evidence for completed / failed / not-started stages; incomplete results missing judgments are not added to completed. Re-entering this terminal state in the same directory only verifies evidence and rewrites reports: it does not resend completed or capacity-rejected requests or start new provider requests. New calls require a new run; do not delete receipts or overwrite old artifacts.
-
-Accepted non-text metrics for the current version's three arms are in `benchmark/data/lme16-current-three-arms-20261006.json`.
-
-Original questions / references / answers / judge rationales / excerpts / sessions / actual wire data stay in external private directories; only necessary metrics and provenance hashes are published. Code paths, CLI commands, and metrics in historical materials remain bound to their recorded commits, not the current executable entry point. Moving files or migrating configuration does not relabel historical results or replay historical runs.
-
-## 6. Performance and timing
-
-See the [configuration and behavior reference](PLUGIN.md) to enable timing. Compare no plugin, a cold index, and a warm index using the same corpus, branch, query, and environment; model answer accuracy is not a performance metric. Retain actual index wait, worker build / query, context, and tool-call phases. A parallel simulation benchmark framework for the old JS index / prototype strategies is no longer maintained.
-
-Phase durations may be nested, so parent and child phases must not be added together. RSS includes process and native memory; it is neither the plugin's net overhead nor a quantity for which main / worker RSS should be added together. Answer wall time is not provider TTFT. Token statistics distinguish input, output, and cache; unknown metrics remain unknown.
