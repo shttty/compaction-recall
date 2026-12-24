@@ -41,9 +41,10 @@ jobs:
           mv ./*.tgz release.tgz
           tar -xzf release.tgz
           node --input-type=module -e 'import "./package/src/index.ts";'
-      - name: Match release tag to package, lockfile and tarball
+      - name: Match release tag to package, lockfile, tarball and release notes
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         run: |
+          test -s "doc/releases/$GITHUB_REF_NAME.md"
           node <<'NODE'
           const assert = require('node:assert/strict');
           const { version } = require('./package.json');
@@ -79,3 +80,20 @@ jobs:
         run: |
           dpkg --compare-versions "$(npm --version)" ge 11.5.1
           npm publish ./release.tgz --provenance --access public
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+              --notes-file "doc/releases/$GITHUB_REF_NAME.md"

@@ -2,6 +2,8 @@
 
 [English](https://github.com/shttty/compaction-recall/blob/main/README.md) | [简体中文](https://github.com/shttty/compaction-recall/blob/main/README.zh-CN.md)
 
+[![npm 月下载量](https://img.shields.io/npm/dm/pi-compaction-recall)](https://www.npmjs.com/package/pi-compaction-recall)
+
 一个让 AI agent 从已压缩对话中找回细节的扩展。
 
 摘要可能丢掉名字、数字和原话。compaction-recall 让模型搜索当前分支的原始消息，再展开相关证据，不替换 agent 自身的压缩机制，你也可以搭配自己喜欢的其他压缩方式。
@@ -131,3 +133,12 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s test -p 'test_*.py'
 ## 许可
 
 本项目采用 [MIT + NO CLAUDE（MITNC-1.0）](https://github.com/shttty/compaction-recall/blob/main/LICENSE)，用到的第三方软件和数据集见[第三方声明](https://github.com/shttty/compaction-recall/blob/main/THIRD_PARTY_NOTICES.zh-CN.md)。
+
+## 下载量
+
+npm 上的累计下载次数，每天更新一次，其中也包含镜像站和自动构建。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/shttty/compaction-recall/npm-downloads/dark.svg">
+  <img alt="下载量" src="https://raw.githubusercontent.com/shttty/compaction-recall/npm-downloads/light.svg">
+</picture>

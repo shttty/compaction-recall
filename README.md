@@ -2,6 +2,8 @@
 
 [English](https://github.com/shttty/compaction-recall/blob/main/README.md) | [简体中文](https://github.com/shttty/compaction-recall/blob/main/README.zh-CN.md)
 
+[![npm downloads per month](https://img.shields.io/npm/dm/pi-compaction-recall)](https://www.npmjs.com/package/pi-compaction-recall)
+
 An extension that lets AI agents recover details from compacted conversations.
 
 Summaries can lose names, numbers and exact wording. compaction-recall lets the model search the original messages on the current branch and open the relevant ones. It does not replace the agent's own compaction, and you can also combine it with any other compaction method you prefer.
@@ -131,3 +133,12 @@ The tests use synthetic data and isolated agent directories, so they won't touch
 ## License
 
 This project is licensed under [MIT + NO CLAUDE (MITNC-1.0)](https://github.com/shttty/compaction-recall/blob/main/LICENSE). Third-party software and datasets are listed in [THIRD_PARTY_NOTICES.md](https://github.com/shttty/compaction-recall/blob/main/THIRD_PARTY_NOTICES.md).
+
+## Downloads
+
+Cumulative npm downloads, redrawn once a day. Mirrors and automated builds are counted too.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/shttty/compaction-recall/npm-downloads/dark.svg">
+  <img alt="Downloads" src="https://raw.githubusercontent.com/shttty/compaction-recall/npm-downloads/light.svg">
+</picture>
