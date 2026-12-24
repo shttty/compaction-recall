@@ -7,8 +7,6 @@ const timestamp = '2026-10-25T00:00:00Z';
 const msg = (id, content) => ({ type: 'message', id, timestamp, message: { role: 'user', content } });
 const followup = '这个怎么可以呢';
 const ids = text => text?.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line).id).sort() ?? [];
-// Retrieval-only harness: records are not persisted, so every request queries again.
-const hintOf = messages => { const last = messages.findLast(m => m.role === 'user')?.content?.at?.(-1); return typeof last === 'object' && last.text.startsWith('<compacted-history-hints>') ? last.text : undefined; };
 const history = [
   msg('dnf', 'dnf ansible-core 2.21.5 EL8 Python 3.9 模块可用'),
   msg('docker', 'docker 容器网络故障已经修复'),
@@ -23,7 +21,7 @@ function harness(jieba, records = history) {
   process.env.COMPACTION_RECALL_JIEBA = jieba ? 'on' : 'off';
   const tools = new Map(), hooks = new Map();
   try {
-    register({ registerTool: tool => tools.set(tool.name, tool), appendEntry() {}, on(name, fn) {
+    register({ registerTool: tool => tools.set(tool.name, tool), on(name, fn) {
       const handlers = hooks.get(name) ?? []; handlers.push(fn); hooks.set(name, handlers);
     } });
   } finally {
@@ -32,8 +30,9 @@ function harness(jieba, records = history) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
   }
-  const branch = [...records, msg('live', 'retained'),
+  const compacted = [...records, msg('live', 'retained'),
     { type: 'compaction', id: 'compact', timestamp, firstKeptEntryId: 'live', summary: '', tokensBefore: 100 }];
+  let branch = compacted;
   const ctx = { sessionManager: { getBranch: () => branch, getSessionId: () => 'automatic-topic-fixture' } };
   const emit = async (name, fields = {}) => {
     let result;
@@ -41,13 +40,14 @@ function harness(jieba, records = history) {
     return result;
   };
   return {
-    async auto(texts) {
-      const messages = texts.map(content => ({ role: 'user', content, timestamp: 0 }));
-      // Assistant/tool text must not become a borrowed topic.
-      messages.splice(messages.length - 1, 0, { role: 'assistant', content: [{ type: 'text', text: 'docker' }], timestamp: 0 });
-      const result = await emit('context', { messages });
-      const hint = hintOf(result.messages);
-      return ids(hint);
+    // The last text is the new prompt; the earlier ones are live user messages, then edited as given.
+    async auto(texts, edits = {}) {
+      branch = [...compacted, ...texts.slice(0, -1).map((content, at) => msg(`turn-${at}`, content)),
+        // Assistant/tool text must not become a borrowed topic.
+        { type: 'message', id: 'reply', timestamp, message: { role: 'assistant', content: [{ type: 'text', text: 'docker' }] } },
+        ...Object.entries(edits).map(([at, replacement]) => ({ type: 'context_edit', id: `edit-${at}`, timestamp, targetId: `turn-${at}`, replacement }))];
+      const result = await emit('before_agent_start', { prompt: texts.at(-1) ?? '' });
+      return ids(result?.message.content);
     },
     async recall(surface) {
       const result = await tools.get('history_recall').execute('automatic-topic', { concepts: [[surface]] }, undefined, undefined, ctx);
@@ -85,6 +85,9 @@ for (const jieba of [true, false]) {
       assert.deepEqual(await host.auto([followup, followup]), []);
       assert.deepEqual(await host.auto(['dnf ansible-core', followup, '那这个呢', followup]), []);
       assert.deepEqual(await host.auto(['dnf ansible-core', 'docker 怎么', followup]), ['docker']);
+      // Context edits decide what the earlier messages now say, or whether they are there at all.
+      assert.deepEqual(await host.auto(['dnf ansible-core', followup], { 0: null }), []);
+      assert.deepEqual(await host.auto(['dnf ansible-core', followup], { 0: { content: 'docker 怎么' } }), ['docker']);
     } finally { await host.close(); }
   });
 

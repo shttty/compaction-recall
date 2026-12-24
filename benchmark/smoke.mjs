@@ -213,7 +213,7 @@ export default async pi => {
       }
       if (arm !== 'pi-native') {
         const registered = readJson(join(directory, 'sdk-registration.json'));
-        assert.equal(registered.registeredHooks.includes('context'), arm === 'pi-full');
+        assert.equal(registered.registeredHooks.includes('before_agent_start'), arm === 'pi-full');
         assert.deepEqual(readJson(join(directory, 'tool-execution.json')), { grep: true, expand: true, recall: arm === 'pi-full' });
       }
       results.push({ arm, registeredTools: expectedTools, serializedTools: expectedTools,

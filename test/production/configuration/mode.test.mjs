@@ -36,7 +36,7 @@ function capture() {
   register({ registerTool: tool => tools.set(tool.name, tool), on: (name, hook) => hooks.set(name, hook) });
   return { tools, hooks };
 }
-const fullHooks = ['agent_end', 'context', 'input', 'message_end', 'session_compact', 'session_shutdown', 'session_start', 'session_tree', 'turn_end'];
+const fullHooks = ['agent_end', 'before_agent_start', 'input', 'message_end', 'session_compact', 'session_shutdown', 'session_start', 'session_tree', 'turn_end'];
 
 test('mode uses only the agent config at registration, with environment overriding the file', async () => {
   for (const [config, env, full] of [[undefined, undefined, true], [{ mode: 'full' }, undefined, true], [{ mode: 'lite' }, undefined, false], [{ mode: 'lite' }, 'full', true], [{ mode: 'full' }, 'lite', false]]) {
@@ -69,7 +69,7 @@ test('lite grep and expand preserve full output and branch edits without changin
       for (const [name, params] of [['history_grep', { pattern: 'quasar', limit: 1 }], ['history_grep', { pattern: 'quasar', limit: 1, offset: 1 }], ['history_expand', { id: 'old', before: 0, after: 0 }]]) {
         assert.deepEqual(await run(lite, name, params), await run(full, name, params));
       }
-      for (const [event, handler] of lite.hooks) if (event === 'context') await handler({ messages }, ctx);
+      for (const [event, handler] of lite.hooks) if (event === 'before_agent_start') await handler({ prompt: 'quasar' }, ctx);
       assert.deepEqual(messages, snapshot);
     }
   } finally { await full.hooks.get('session_shutdown')(); }
@@ -113,7 +113,7 @@ test('SDK lite performs no worker startup, context injection or maintenance and 
       const ctx = { cwd: ${JSON.stringify(sessionCwd)}, sessionManager: { getBranch: () => { branchReads++; return branch; } } };
       let messages = [{ role: 'user', content: 'quasar', timestamp: 1 }];
       const before = JSON.stringify(messages);
-      for (const type of ['session_start', 'message_end', 'turn_end', 'agent_end', 'session_compact', 'session_tree', 'context']) {
+      for (const type of ['session_start', 'message_end', 'turn_end', 'agent_end', 'session_compact', 'session_tree', 'before_agent_start']) {
         for (const handler of extension.handlers.get(type) ?? []) {
           const result = await handler({ type, messages, message: messages[0], toolResults: [{}] }, ctx);
           if (result?.messages) messages = result.messages;

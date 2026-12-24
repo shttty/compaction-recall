@@ -32,28 +32,18 @@ export function persistContextPayload(payload, { directory, toolsOnly, nativeLoc
 // Benchmark observer only: never change messages, tools, or plugin hook results.
 // Compose withToolEvidence(withContextEvidence(pi, ...), ...) so context is saved before a preflight stop.
 export function withContextEvidence(pi, { directory, toolsOnly }) {
-  let locators = [];
   pi.on('before_provider_request', (event, ctx) => {
-    try { persistContextPayload(event.payload, { directory, toolsOnly, nativeLocators: locators,
-      runtime: { model: ctx?.model, effort: pi.getThinkingLevel?.() } }); }
-    catch {
+    try {
+      // Hints are hidden session messages; every one still in context has to be in the request.
+      const nativeLocators = ctx.sessionManager.buildContextEntries()
+        .filter(entry => entry.type === 'custom_message' && entry.customType === 'compaction-recall')
+        .map(entry => ({ content: entry.content }));
+      persistContextPayload(event.payload, { directory, toolsOnly, nativeLocators,
+        runtime: { model: ctx.model, effort: pi.getThinkingLevel?.() } });
+    } catch {
       process.stderr.write('ROUND3_CONTEXT_EVIDENCE_FAILED\n');
       process.exit(2);
     }
   });
-  return new Proxy(pi, {
-    get(target, property) {
-      if (property === 'on') return (name, handler) => target.on(name, name === 'context'
-        ? async (event, ctx) => {
-          const result = await handler(event, ctx);
-          // Hints ride as the final text block of their user message in the request copy.
-          locators = (result?.messages ?? event.messages).flatMap(message => message.role === 'user'
-            && Array.isArray(message.content) ? message.content.filter(block => block.type === 'text'
-              && block.text.startsWith(HINTS_TAG)).map(block => ({ content: block.text })) : []);
-          return result;
-        } : handler);
-      const value = Reflect.get(target, property);
-      return typeof value === 'function' ? value.bind(target) : value;
-    },
-  });
+  return pi;
 }

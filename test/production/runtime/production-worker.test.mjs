@@ -18,14 +18,12 @@ const compact = (id, firstKeptEntryId) => ({
   firstKeptEntryId, summary: 'summary', tokensBefore: 100
 });
 
-// Retrieval-only harness: records are not persisted, so every request queries again.
-const hintOf = messages => { const last = messages.findLast(m => m.role === 'user')?.content?.at?.(-1); return typeof last === 'object' && last.text.startsWith('<compacted-history-hints>') ? last.text : undefined; };
 function harness(initial) {
   let branch = initial;
   const tools = new Map(), hooks = new Map();
   const ctx = { sessionManager: { getBranch: () => branch, getSessionId: () => 'production-fixture' } };
   register({
-    registerTool: tool => tools.set(tool.name, tool), appendEntry() {}, on: (name, hook) => {
+    registerTool: tool => tools.set(tool.name, tool), on: (name, hook) => {
       const handlers = hooks.get(name) ?? []; handlers.push(hook); hooks.set(name, handlers);
     }
   });
@@ -39,10 +37,9 @@ function harness(initial) {
     recall(params) { return tools.get('history_recall').execute('fixture', params, undefined, undefined, ctx); },
     async parity(expectedIds) {
       const query = { concepts: [['quasar'], ['nebula']] };
-      const messages = [{ role: 'user', content: 'quasar nebula', timestamp: 0 }];
-      const actual = await this.emit('context', { messages });
+      const actual = await this.emit('before_agent_start', { prompt: 'quasar nebula' });
       const rows = text => text.split('\n').filter(line => line.startsWith('{')).map(JSON.parse);
-      const autoIds = rows(hintOf(actual.messages)).map(row => row.id);
+      const autoIds = rows(actual.message.content).map(row => row.id);
       const manualIds = [];
       let offset = 0;
       do {
@@ -116,8 +113,6 @@ for (const timingEnabled of [false, true]) {
         const extension = loaded.extensions[0];
         const branch = ${JSON.stringify([msg('sdk-match', 'quasar nebula fixture'), msg('sdk-second', 'quasar second'), msg('sdk-live', 'tail'), compact('sdk-c', 'sdk-live')])};
         const ctx = { sessionManager: { getBranch: () => branch, getSessionId: () => 'isolated-sdk' } };
-        // No session is bound here; hint records land on the fixture branch.
-        loaded.runtime.appendEntry = (customType, data) => branch.push({ type: 'custom', id: 'hint', customType, data });
         async function emit(type, fields = {}) {
           let result;
           for (const handler of extension.handlers.get(type) ?? []) result = await handler({ type, ...fields }, ctx);
@@ -125,8 +120,8 @@ for (const timingEnabled of [false, true]) {
         }
         try {
           await emit('session_start', { reason: 'startup' });
-          const context = await emit('context', { messages: [{ role: 'user', content: 'quasar?????', timestamp: 0 }] });
-          assert.match(JSON.stringify(context.messages), /sdk-match/);
+          const hinted = await emit('before_agent_start', { prompt: 'quasar?????' });
+          assert.match(hinted.message.content, /sdk-match/);
           const page = await extension.tools.get('history_recall').definition.execute('sdk', { concepts: [['quasar']], limit: 1 }, undefined, undefined, ctx);
           assert.equal(page.details.total, 2);
           assert.equal(page.details.returned, 1);
