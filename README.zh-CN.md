@@ -3,6 +3,7 @@
 [English](https://github.com/shttty/compaction-recall/blob/main/README.md) | [简体中文](https://github.com/shttty/compaction-recall/blob/main/README.zh-CN.md)
 
 [![npm 月下载量](https://img.shields.io/npm/dm/pi-compaction-recall)](https://www.npmjs.com/package/pi-compaction-recall)
+[![npm 总下载量](https://img.shields.io/npm/d18m/pi-compaction-recall?label=total)](https://www.npmjs.com/package/pi-compaction-recall)
 
 一个让 AI agent 从已压缩对话中找回细节的扩展。
 

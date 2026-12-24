@@ -3,6 +3,7 @@
 [English](https://github.com/shttty/compaction-recall/blob/main/README.md) | [简体中文](https://github.com/shttty/compaction-recall/blob/main/README.zh-CN.md)
 
 [![npm downloads per month](https://img.shields.io/npm/dm/pi-compaction-recall)](https://www.npmjs.com/package/pi-compaction-recall)
+[![total npm downloads](https://img.shields.io/npm/d18m/pi-compaction-recall?label=total)](https://www.npmjs.com/package/pi-compaction-recall)
 
 An extension that lets AI agents recover details from compacted conversations.
 
