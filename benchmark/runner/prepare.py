@@ -79,7 +79,7 @@ def freeze_candidate(source, output):
             if relative in seen:
                 continue
             seen.add(relative)
-            files.update(path.relative_to(source) for path in dependency.rglob('*') if path.is_file() and '.cache' not in path.parts)
+            files.update(path.relative_to(source) for path in dependency.rglob('*') if path.is_file() and '.cache' not in path.relative_to(dependency).parts)
             metadata = json.loads((dependency / 'package.json').read_text())
             optional_names = set(metadata.get('optionalDependencies', {}))
             pending.extend((dependency, child, child in optional_names) for child in sorted(set(metadata.get('dependencies', {})) | optional_names))

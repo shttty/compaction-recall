@@ -65,7 +65,7 @@ A run of your own won't reproduce these figures exactly. Summaries are generated
 
 Follow the steps in order. Real runs cost money in model fees (step 6, building snapshots, and step 8, answering and judging), so tell the user before starting them.
 
-You need Linux with cgroup v2 and systemd user services, Node.js 24.18.0 or later, Python 3 and 2.7 GB of disk for the dataset. Don't put the repository, the work directory or `TMPDIR` anywhere under a `.cache` directory, or the runner will leave files out when it freezes dependencies.
+You need Linux with cgroup v2 and systemd user services, Node.js 24.18.0 or later, Python 3 and 2.7 GB of disk for the dataset.
 
 ### 1. Clone, install, create a work directory
 

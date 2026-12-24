@@ -213,7 +213,8 @@ class CurrentFlow(unittest.TestCase):
 
     def test_cli_prepares_swe_native_shape_and_reuses_identical_freeze(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory) / '.cache'  # Only .cache inside a dependency is skipped, not a checkout under one.
+            root.mkdir()
             args = self.fixture(root, swe=True)
             command = [sys.executable, str(HERE / 'run.py'), '--config', str(args.config),
                 '--data-root', str(args.data_root), '--output', str(args.output), '--source-root', str(args.source_root),
