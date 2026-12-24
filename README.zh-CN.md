@@ -136,7 +136,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s test -p 'test_*.py'
 
 ## 下载量
 
-npm 上的累计下载次数，每天更新一次，其中也包含镜像站和自动构建。
+npm 上的累计下载次数，每天更新一次。
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/shttty/compaction-recall/npm-downloads/dark.svg">

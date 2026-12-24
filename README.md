@@ -136,7 +136,7 @@ This project is licensed under [MIT + NO CLAUDE (MITNC-1.0)](https://github.com/
 
 ## Downloads
 
-Cumulative npm downloads, redrawn once a day. Mirrors and automated builds are counted too.
+Cumulative npm downloads, redrawn once a day.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/shttty/compaction-recall/npm-downloads/dark.svg">
