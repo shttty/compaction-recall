@@ -9,7 +9,7 @@ function slotFor(indexKey, create = false) {
   const key = indexKey === undefined ? "default" : String(indexKey);
   let slot = slots.get(key);
   if (!slot && create) {
-    slot = { engine: createWorkerEngine(workerData?.engineOptions), active: [], staging: [], generation: 0, eligibleCount: 0, append: false, includeIneligible: false, partial: null };
+    slot = { engine: createWorkerEngine(workerData?.engineOptions), active: [], staging: [], generation: 0, eligibleCount: 0, append: false, partial: null };
     slots.set(key, slot);
   }
   return slot;
@@ -35,18 +35,12 @@ async function handle(message, timer, state) {
     slots.clear();
     return;
   }
-  if (message.type === 'dispose_index') {
-    const slot = slotFor(message.indexKey);
-    if (slot) { await slot.engine.dispose(); slots.delete(String(message.indexKey)); }
-    return;
-  }
   const slot = slotFor(message.indexKey, message.type === 'begin');
   if (!slot) throw new Error('Unknown worker index');
   if (message.type === 'begin') {
     slot.generation = message.generation;
     slot.eligibleCount = message.eligibleCount;
     slot.append = message.append;
-    slot.includeIneligible = message.includeIneligible === true;
     slot.staging = slot.append ? slot.active.slice() : [];
     slot.partial = null;
     timer?.mark('worker_maintenance', { kind: slot.append ? 'incremental_update' : 'build_or_rebuild', entries: message.eligibleCount, execution: 'worker_thread' });
@@ -64,7 +58,7 @@ async function handle(message, timer, state) {
   } else if (message.type === 'commit') {
     slot.active = slot.staging;
     state.engineOperation = true;
-    const result = await slot.engine.commit(slot.active, { eligibleCount: slot.eligibleCount, append: slot.append, includeIneligible: slot.includeIneligible, timer });
+    const result = await slot.engine.commit(slot.active, { eligibleCount: slot.eligibleCount, append: slot.append, timer });
     state.engineOperation = false;
     return { ...result, ...(timer ? { heapUsed: process.memoryUsage().heapUsed } : {}) };
   } else if (message.type === 'query') {

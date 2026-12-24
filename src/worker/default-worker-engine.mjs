@@ -11,8 +11,8 @@ export function createWorkerEngine({ autoGate = 280, snippetBudget = 240, jieba 
   let index;
   let documents = [];
   return {
-    commit(entries, { eligibleCount, append = false, includeIneligible = false, timer }) {
-      const next = entries.filter(entry => includeIneligible || entry.sourcePosition < eligibleCount).map(entry => ({
+    commit(entries, { eligibleCount, append = false, timer }) {
+      const next = entries.filter(entry => entry.sourcePosition < eligibleCount).map(entry => ({
         id: entry.id, text: entry.message.content, sourcePosition: entry.sourcePosition,
         date: entry.timestamp.slice(0, 10), timestamp: entry.timestamp, role: entry.message.role,
       }));
