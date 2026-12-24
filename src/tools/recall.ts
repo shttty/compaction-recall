@@ -31,6 +31,7 @@ Warnings, timeouts or few results: rephrase or use history_grep. No match ≠ ne
       try {
         return await observe("tool_history_recall_total", async () => {
           const { limit, offset: requestedOffset, ...query } = params;
+          index.recover();
           const found = await index.queryPage(query, branch(ctx), { limit, offset: requestedOffset });
           const page = found.page;
           if (recallTrace) {

@@ -45,10 +45,11 @@ export function prepareIndex(index, branch, preindexLive) {
  index.preparation = (index.timer ? index.timer.runAsync('background_prepare', build) : build()).catch(error => {
   if (generation !== index.generation || index.disposed) throw cancelled();
   index.failed = true;
-  index.failure = error;
+  // fail() already holds the reason; a request sent after it only sees the missing worker.
+  index.failure ??= error;
   void index.stopWorker();
   index.event('worker_failed');
-  throw error;
+  throw index.failure;
  });
  return index.preparation;
 }

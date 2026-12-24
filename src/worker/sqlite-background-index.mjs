@@ -35,14 +35,14 @@ export class SQLiteBackgroundIndex {
  memoryTimers;
  memoryDocuments = 0;
  event(stage, fields = {}) { this.timer?.mark(stage, fields); }
- async stopWorker() {
+ async stopWorker(reason = cancelled()) {
   if (this.memoryTimers) {
    for (const timer of this.memoryTimers) clearTimeout(timer);
    this.memoryTimers.clear();
   }
   const worker = this.worker;
   this.worker = null;
-  for (const { reject } of this.pending.values()) reject(cancelled());
+  for (const { reject } of this.pending.values()) reject(reason);
   this.pending.clear();
   if (worker) {
    const previous = this.termination;
@@ -65,6 +65,11 @@ export class SQLiteBackgroundIndex {
   this.failure = null;
   this.preparation = null;
   return stopped;
+ }
+ /** Callers retry here; a query never restarts a failed worker by itself. */
+ recover() {
+  // reset() also clears disposed, so a disposed index must not reach it.
+  if (this.failed && !this.disposed) void this.reset();
  }
  async dispose() {
   if (this.worker && !this.failed) {
@@ -95,15 +100,16 @@ export class SQLiteBackgroundIndex {
    else if (message.error !== undefined) pending.reject(Object.assign(new Error(message.error), { name: message.errorName ?? 'Error', ...(typeof message.errorCode === 'string' ? { code: message.errorCode } : {}), engineError: message.engineError === true }));
    else pending.resolve(message.result);
   });
-  const fail = () => {
+  const fail = reason => {
    if (this.worker !== worker) return;
    this.failed = true;
    this.ready = false;
-   void this.stopWorker();
+   this.failure = new Error(`Index worker unavailable: ${reason}`);
+   void this.stopWorker(this.failure);
    this.event('worker_failed');
   };
-  worker.on('error', fail);
-  worker.on('exit', fail);
+  worker.on('error', error => fail(error.message));
+  worker.on('exit', code => fail(`exited with code ${code}`));
  }
  rpc(type, payload, generation) {
   const send = () => new Promise((resolve, reject) => {

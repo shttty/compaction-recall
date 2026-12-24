@@ -106,6 +106,32 @@ test('unexpected actual worker exit rejects queries and reset waits before repla
   } finally { await index.dispose(); }
 });
 
+test('a crashed worker keeps its reason, and recover() allows one new start unless disposed', async () => {
+  const branch = initialBranch([msg('a', 'needle')]);
+  let starts = 0;
+  const index = new SQLiteBackgroundIndex({ workerFactory: () => {
+    starts++;
+    return new Worker('throw new Error("synthetic crash")', { eval: true });
+  } });
+  try {
+    for (const expected of [1, 2]) {
+      index.recover();
+      for (let attempt = 0; attempt < 2; attempt++) await assert.rejects(index.queryRanked('needle', branch), /Index worker unavailable: synthetic crash/);
+      assert.equal(starts, expected);
+    }
+  } finally { await index.dispose(); }
+  index.recover();
+  await assert.rejects(index.queryRanked('needle', branch), { name: 'AbortError' });
+  assert.equal(starts, 2);
+});
+
+test('a worker that dies between two build requests still reports the exit', async () => {
+  const index = new SQLiteBackgroundIndex({ yieldFn: async () => { await index.worker?.terminate(); } });
+  try {
+    await assert.rejects(index.queryRanked('needle', initialBranch([msg('a', 'needle')])), /Index worker unavailable: .*code 1/);
+  } finally { await index.dispose(); }
+});
+
 test('session reset cancels an in-flight old build before serving the replacement branch', async () => {
   let release, entered;
   const gate = new Promise(resolve => release = resolve);

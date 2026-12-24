@@ -2,6 +2,7 @@ import '../../fixtures/isolated-agent-dir.mjs';
 import assert from 'node:assert/strict';
 import { afterEach } from 'node:test';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 import register from '../../../src/index.ts';
 import { compactedEntries, entryText, MAX_EXPAND_CHARS } from '../../../src/history/history.mjs';
 import { RECALL_PAGE_CHARS } from '../../../src/history/locator.mjs';
@@ -39,6 +40,33 @@ function harness(initial) {
     }
   };
 }
+
+const oneMatch = [msg('a', 'quasar nebula'), msg('b', 'tail'), compact('c', 'b')];
+const seeWorkers = (t, post = Worker.prototype.postMessage) => {
+  const workers = new Set();
+  t.mock.method(Worker.prototype, 'postMessage', function (...args) { workers.add(this); return post.apply(this, args); });
+  return workers;
+};
+
+test('history_recall replaces a dead worker on its next call', async t => {
+  const workers = seeWorkers(t);
+  const h = harness(oneMatch);
+  const search = () => h.run('history_recall', { concepts: [['quasar']] });
+  assert.equal((await search()).details.total, 1);
+  const [first] = workers;
+  await first.terminate();
+  assert.equal((await search()).details.total, 1);
+  assert.equal(workers.size, 2);
+});
+
+test('a worker that dies at startup starts once per history_recall call and reports why', async t => {
+  const workers = seeWorkers(t, function () { void this.terminate(); });
+  const h = harness(oneMatch);
+  for (const calls of [1, 2]) {
+    await assert.rejects(h.run('history_recall', { concepts: [['quasar']] }), /Index worker unavailable: exited/);
+    assert.equal(workers.size, calls);
+  }
+});
 
 test('no compaction, latest boundary, repeated compaction and missing boundary', () => {
   const a = msg('a', 'old'), b = msg('b', 'retained tail'), c = msg('c', 'live');
